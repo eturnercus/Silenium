@@ -1,35 +1,39 @@
+mod agent_tools;
 mod agent_webview;
 mod agent_workspace;
 mod agents;
-mod chat_template;
 mod app_paths;
+mod attachments;
+mod chat_template;
 mod desktop_agent;
 mod devices;
 mod gguf_runner;
 mod inference;
+mod inference_cancel;
 mod llama_cli;
 mod llama_runtime;
+mod llm_sanitize;
 mod memory;
 mod moe;
 mod network;
 mod settings;
 mod settings_engine;
+mod skills;
 mod storage_crypto;
-mod inference_cancel;
-mod llm_sanitize;
 mod stream_sink;
 
-use agents::AgentOrchestrator;
 use agent_webview::AgentWebView;
-use desktop_agent::DesktopAgent;
+use agents::{AgentOrchestrator, LiveHost, TeamRequest};
+use desktop_agent::{BrowserAction, Caller, DesktopAgent};
+use inference::{ChatRequest, HistoryMessage, InferenceEngine};
 use inference_cancel::CancelRegistry;
-use inference::{ChatRequest, InferenceEngine};
 use memory::MemoryStore;
-use network::{FetchParams, NetworkManager};
+use network::{FetchPolicy, NetworkManager};
 use parking_lot::Mutex;
-use settings::{load_settings, reset_settings, save_settings, AppSettings};
+use settings::{load_settings, save_settings, AppSettings, ChatOverride};
 use std::sync::Arc;
-use tauri::State;
+use stream_sink::{StreamSink, TokenSink, STREAM_BUFFER_MS};
+use tauri::{AppHandle, Emitter, State};
 
 pub struct AppState {
     pub settings: Mutex<AppSettings>,
@@ -42,79 +46,124 @@ pub struct AppState {
     pub webview: Arc<AgentWebView>,
 }
 
+/// Тяжёлая работа уходит из главного потока, чтобы окно не замирало.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("внутренняя ошибка: {e}"))
+}
+
+// ─── Настройки ──────────────────────────────────────────────────────────────
+
 #[tauri::command]
 fn get_settings(state: State<'_, AppState>) -> AppSettings {
     state.settings.lock().clone()
 }
 
-#[tauri::command]
-fn update_settings(state: State<'_, AppState>, settings: AppSettings) -> Result<(), String> {
-    save_settings(&settings)?;
+fn apply_settings(state: &AppState, mut next: AppSettings) -> Result<(), String> {
+    let mut current = state.settings.lock();
+    // Права чатов меняет только sync_chat_overrides: у окна может быть старая копия.
+    next.per_chat_overrides = current.per_chat_overrides.clone();
     state
         .memory
-        .set_encrypt_at_rest(settings.security.encrypt_memory_at_rest);
-    settings_engine::audit_log(&settings, "settings", "settings updated");
-    *state.settings.lock() = settings;
+        .configure(next.security.encrypt_memory_at_rest, next.memory.ltm_max_entries)?;
+    save_settings(&next)?;
+    settings_engine::audit_log(&next, "settings", "настройки изменены");
+    *current = next;
     Ok(())
 }
 
 #[tauri::command]
-fn reset_settings_cmd(state: State<'_, AppState>) -> AppSettings {
-    let defaults = reset_settings();
-    *state.settings.lock() = defaults.clone();
-    defaults
+fn update_settings(state: State<'_, AppState>, settings: AppSettings) -> Result<(), String> {
+    apply_settings(&state, settings)
+}
+
+/// Возвращает настройки к исходным. Команды агентов — работа пользователя, они остаются.
+#[tauri::command]
+fn reset_settings_cmd(state: State<'_, AppState>) -> Result<AppSettings, String> {
+    let next = {
+        let s = state.settings.lock();
+        AppSettings {
+            language: s.language.clone(),
+            first_run_completed: s.first_run_completed,
+            onboarding_step: s.onboarding_step,
+            agent_groups: s.agent_groups.clone(),
+            ..Default::default()
+        }
+    };
+    apply_settings(&state, next)?;
+    Ok(state.settings.lock().clone())
 }
 
 #[tauri::command]
-async fn send_chat(
-    app: tauri::AppHandle,
+fn sync_chat_overrides(
     state: State<'_, AppState>,
-    mut request: ChatRequest,
+    chat_id: String,
+    overrides: ChatOverride,
+) -> Result<(), String> {
+    let mut settings = state.settings.lock();
+    settings.per_chat_overrides.insert(chat_id, overrides);
+    save_settings(&settings)
+}
+
+/// Удаляет данные чата: его права, короткую и долгую память.
+#[tauri::command]
+fn forget_chat(state: State<'_, AppState>, chat_id: String) -> Result<(), String> {
+    state.cancel.cancel(&chat_id);
+    state.memory.forget_chat(&chat_id)?;
+    let mut settings = state.settings.lock();
+    settings.per_chat_overrides.remove(&chat_id);
+    save_settings(&settings)
+}
+
+// ─── Чат ────────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+async fn send_chat(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: ChatRequest,
 ) -> Result<inference::ChatResponse, String> {
     let settings = state.settings.lock().clone();
     let chat_id = request.chat_id.clone();
+    let flag = state.cancel.begin(&chat_id);
 
+    let mut web = None;
     if network::message_wants_web_search(&request.message) {
-        let allow = desktop_agent::internet_allowed(&settings, Some(&chat_id));
-        if allow {
-            let lookup = state
-                .network
-                .lookup_for_chat_message(&request.message, &chat_id, true, &settings)
-                .await;
-            request.message =
-                network::inject_web_lookup_into_message(&request.message, &lookup);
-        } else {
-            request.message = format!(
-                "{}\n\n[Интернет выключен для этого чата. Включите 🌐 в правах чата (⚙) и при необходимости Настройки → Сеть.]",
-                request.message
-            );
-        }
+        let allow = settings_engine::internet_allowed(&settings, Some(&chat_id));
+        let policy = FetchPolicy::from_settings(&settings, allow);
+        let mut found = state
+            .network
+            .lookup(&request.message, &policy, Some(chat_id.clone()), None)
+            .await;
+        found.summary = settings_engine::neutralize_untrusted(&settings, &found.summary);
+        web = Some(found);
     }
 
     let inference = Arc::clone(&state.inference);
     let memory = Arc::clone(&state.memory);
-    let cancel_reg = Arc::clone(&state.cancel);
-    let stream_enabled = stream_sink::should_stream_chat(&settings);
-    let buffer_ms = stream_sink::stream_buffer_ms(&settings);
-    let cancel_flag = cancel_reg.begin(&chat_id);
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut stream_sink = if stream_enabled {
-            Some(stream_sink::StreamSink::for_chat(app, chat_id.clone(), buffer_ms))
-        } else {
-            None
-        };
-        let resp = inference.chat(
+    let cancel = Arc::clone(&state.cancel);
+    blocking(move || {
+        let mut sink = settings
+            .inference
+            .streaming
+            .then(|| StreamSink::for_chat(app, chat_id.clone(), STREAM_BUFFER_MS));
+        let result = inference.chat(
             &settings,
             &memory,
             &request,
-            &mut stream_sink,
-            Some(&cancel_flag),
+            web.as_ref(),
+            sink.as_mut().map(|s| s as &mut dyn TokenSink),
+            Some(&flag),
         );
-        cancel_reg.finish(&chat_id);
-        resp
+        // Последние слова уходят в окно раньше, чем полный ответ.
+        if let Some(s) = &mut sink {
+            s.flush();
+        }
+        cancel.finish(&chat_id, &flag);
+        result
     })
-    .await
-    .map_err(|e| format!("inference task: {e}"))
+    .await?
 }
 
 #[tauri::command]
@@ -122,360 +171,135 @@ fn stop_chat(state: State<'_, AppState>, chat_id: String) {
     state.cancel.cancel(&chat_id);
 }
 
+// ─── Агенты ─────────────────────────────────────────────────────────────────
+
 #[tauri::command]
-fn sync_chat_overrides(
+async fn run_agent_team(
+    app: AppHandle,
     state: State<'_, AppState>,
-    chat_id: String,
-    allow_internet: bool,
-    stm_enabled: bool,
-    ltm_enabled: bool,
-    agent_group_id: Option<String>,
-    workspace_path: Option<String>,
-    ram_limit_mb: Option<u64>,
-    memory_access: Option<String>,
-) -> Result<(), String> {
-    let mut settings = state.settings.lock();
-    let prev = settings.per_chat_overrides.get(&chat_id).cloned();
-    settings.per_chat_overrides.insert(
+    group_id: String,
+    prompt: String,
+    chat_id: Option<String>,
+    model_id: Option<String>,
+    history: Option<Vec<HistoryMessage>>,
+) -> Result<agents::AgentTask, String> {
+    let settings = state.settings.lock().clone();
+    let host = LiveHost {
+        app,
+        settings: settings.clone(),
+        inference: Arc::clone(&state.inference),
+        network: Arc::clone(&state.network),
+        desktop: Arc::clone(&state.desktop),
+        webview: Arc::clone(&state.webview),
+        chat_id: chat_id.clone(),
+        default_model: model_id.unwrap_or_default(),
+    };
+    let request = TeamRequest {
+        group_id,
+        prompt,
         chat_id,
-        settings::ChatOverride {
-            allow_internet: Some(allow_internet),
-            stm_enabled: Some(stm_enabled),
-            ltm_enabled: Some(ltm_enabled),
-            agent_group_id,
-            workspace_path: workspace_path.or_else(|| prev.and_then(|p| p.workspace_path)),
-            ram_limit_mb,
-            memory_access,
-            ..Default::default()
-        },
-    );
-    save_settings(&settings)?;
-    Ok(())
-}
-
-#[tauri::command]
-fn stop_agent_team(state: State<'_, AppState>, task_id: Option<String>) -> Result<(), String> {
-    let id = task_id
-        .or_else(|| state.agents.current_task_id())
-        .ok_or("Нет активной задачи агентов")?;
-    state.agents.stop_task(&state.cancel, &id);
-    Ok(())
-}
-
-#[tauri::command]
-fn stop_agent_member(
-    state: State<'_, AppState>,
-    task_id: String,
-    agent_id: String,
-) -> Result<(), String> {
-    state.agents.stop_agent(&state.cancel, &task_id, &agent_id);
-    Ok(())
-}
-
-#[tauri::command]
-async fn ensure_starter_model(state: State<'_, AppState>) -> Result<Option<inference::ModelInfo>, String> {
-    state.inference.ensure_starter_model().await
-}
-
-#[tauri::command]
-async fn download_starter_model(
-    state: State<'_, AppState>,
-    force: Option<bool>,
-) -> Result<inference::DownloadResult, String> {
-    state.inference.download_starter_model(force.unwrap_or(false)).await
-}
-
-#[tauri::command]
-async fn search_huggingface_models(
-    state: State<'_, AppState>,
-    query: String,
-    limit: Option<u32>,
-) -> Result<Vec<inference::HfModelHit>, String> {
+        history: history.unwrap_or_default(),
+    };
     state
-        .inference
-        .search_huggingface(&query, limit.unwrap_or(20))
+        .agents
+        .run(&host, &settings, &state.memory, &state.cancel, request)
         .await
 }
 
 #[tauri::command]
-fn get_audit_logs(max_lines: Option<usize>) -> Vec<String> {
-    settings_engine::read_audit_log_tail(max_lines.unwrap_or(200))
+fn stop_agent_team(state: State<'_, AppState>, task_id: Option<String>) {
+    state.agents.stop(&state.cancel, task_id.as_deref());
 }
+
+#[tauri::command]
+fn stop_agent_member(state: State<'_, AppState>, task_id: String, agent_id: String) {
+    state.cancel.cancel(&format!("{task_id}:{agent_id}"));
+}
+
+// ─── Скилы ──────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+async fn list_skills() -> Result<Vec<skills::Skill>, String> {
+    blocking(|| skills::list(&skills::root())).await
+}
+
+#[tauri::command]
+async fn save_skill(
+    id: Option<String>,
+    name: String,
+    description: String,
+    instructions: String,
+) -> Result<skills::Skill, String> {
+    blocking(move || skills::save(&skills::root(), id.as_deref(), &name, &description, &instructions)).await?
+}
+
+#[tauri::command]
+async fn import_skill(path: String) -> Result<skills::Skill, String> {
+    blocking(move || skills::import(&skills::root(), path.as_ref())).await?
+}
+
+#[tauri::command]
+async fn delete_skill(id: String) -> Result<(), String> {
+    blocking(move || skills::delete(&skills::root(), &id)).await?
+}
+
+// ─── Браузер агента ─────────────────────────────────────────────────────────
 
 #[tauri::command]
 fn get_desktop_agent_state(state: State<'_, AppState>) -> desktop_agent::DesktopAgentSnapshot {
     state.desktop.snapshot(&state.webview)
 }
 
-#[tauri::command]
-fn set_agent_webview_live(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    enabled: bool,
-) -> agent_webview::AgentWebViewState {
-    state.webview.set_live_enabled(&app, enabled);
-    state.webview.snapshot()
+async fn browse(app: AppHandle, state: State<'_, AppState>, action: BrowserAction) -> Result<(), String> {
+    let settings = state.settings.lock().clone();
+    state
+        .desktop
+        .act(&app, &state.network, &settings, &state.webview, action, Caller::default())
+        .await
+        .map(|_| ())
 }
 
 #[tauri::command]
-fn show_agent_webview(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+async fn browser_navigate_in_app(app: AppHandle, state: State<'_, AppState>, url: String) -> Result<(), String> {
+    browse(app, state, BrowserAction::Open(url)).await
+}
+
+#[tauri::command]
+async fn browser_search_in_app(app: AppHandle, state: State<'_, AppState>, query: String) -> Result<(), String> {
+    browse(app, state, BrowserAction::Search(query)).await
+}
+
+#[tauri::command]
+async fn browser_click_in_app(app: AppHandle, state: State<'_, AppState>, link_index: usize) -> Result<(), String> {
+    browse(app, state, BrowserAction::Click(link_index)).await
+}
+
+// Команды с окнами асинхронные: в Windows создание окна из главного потока зависает.
+#[tauri::command]
+async fn set_agent_webview_live(app: AppHandle, state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    let settings = state.settings.lock().clone();
+    desktop_agent::ensure_enabled(&settings)?;
+    state.webview.set_live(&app, &settings, enabled)?;
+    let snapshot = state.desktop.snapshot(&state.webview);
+    if enabled && !snapshot.browser.url.is_empty() {
+        state.webview.open(&app, &settings, &snapshot.browser.url)?;
+    }
+    app.emit(desktop_agent::DESKTOP_AGENT_EVENT, snapshot)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn show_agent_webview(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     state.webview.show(&app)
 }
 
-#[tauri::command]
-fn hide_agent_webview(app: tauri::AppHandle, state: State<'_, AppState>) {
-    state.webview.hide(&app);
-}
+// ─── Сеть и журналы ─────────────────────────────────────────────────────────
 
 #[tauri::command]
-fn virtual_mouse_move(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    x: f32,
-    y: f32,
-    label: Option<String>,
-) -> Result<(), String> {
+async fn web_search(state: State<'_, AppState>, query: String) -> Result<String, String> {
     let settings = state.settings.lock().clone();
-    desktop_agent::ensure_desktop_browser(&settings)?;
-    state.desktop.set_dual_mouse(true, &app);
-    state.desktop.move_mouse(&app, x, y, label);
-    Ok(())
-}
-
-#[tauri::command]
-fn virtual_mouse_scroll(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    delta_y: f32,
-) -> Result<(), String> {
-    let settings = state.settings.lock().clone();
-    desktop_agent::ensure_desktop_browser(&settings)?;
-    state.desktop.set_dual_mouse(true, &app);
-    state.desktop.scroll(&app, delta_y);
-    Ok(())
-}
-
-#[tauri::command]
-async fn browser_navigate_in_app(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    url: String,
-    chat_id: Option<String>,
-    agent_id: Option<String>,
-) -> Result<String, String> {
-    let settings = state.settings.lock().clone();
-    desktop_agent::ensure_desktop_browser(&settings)?;
-    if !desktop_agent::internet_allowed(&settings, chat_id.as_deref()) {
-        return Err("Интернет отключён для этого чата".into());
-    }
-    state.desktop.set_dual_mouse(true, &app);
-    let msg = state
-        .desktop
-        .navigate(
-            &app,
-            &state.network,
-            &settings,
-            &url,
-            chat_id.clone(),
-            agent_id.clone(),
-            &state.webview,
-        )
-        .await?;
-    settings_engine::audit_log(
-        &settings,
-        "browser",
-        &format!("agent-browser navigate url={url} chat={chat_id:?} agent={agent_id:?}"),
-    );
-    Ok(msg)
-}
-
-#[tauri::command]
-async fn browser_search_in_app(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    query: String,
-    chat_id: Option<String>,
-    agent_id: Option<String>,
-) -> Result<String, String> {
-    let settings = state.settings.lock().clone();
-    desktop_agent::ensure_desktop_browser(&settings)?;
-    if !desktop_agent::internet_allowed(&settings, chat_id.as_deref()) {
-        return Err("Интернет отключён для этого чата".into());
-    }
-    state.desktop.set_dual_mouse(true, &app);
-    let msg = state
-        .desktop
-        .search(
-            &app,
-            &state.network,
-            &settings,
-            &query,
-            chat_id.clone(),
-            agent_id.clone(),
-            &state.webview,
-        )
-        .await?;
-    settings_engine::audit_log(
-        &settings,
-        "browser",
-        &format!("agent-browser search q={query} chat={chat_id:?} agent={agent_id:?}"),
-    );
-    Ok(msg)
-}
-
-#[tauri::command]
-async fn browser_click_in_app(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    link_index: Option<usize>,
-    x: Option<f32>,
-    y: Option<f32>,
-    selector: Option<String>,
-    chat_id: Option<String>,
-    agent_id: Option<String>,
-) -> Result<String, String> {
-    let settings = state.settings.lock().clone();
-    desktop_agent::ensure_desktop_browser(&settings)?;
-    if !desktop_agent::internet_allowed(&settings, chat_id.as_deref()) {
-        return Err("Интернет отключён для этого чата".into());
-    }
-    state.desktop.set_dual_mouse(true, &app);
-    let msg = if let Some(sel) = selector.filter(|s| !s.trim().is_empty()) {
-        state
-            .desktop
-            .click_selector(&app, &state.webview, &sel)
-            .await?
-    } else if let (Some(px), Some(py)) = (x, y) {
-        state
-            .desktop
-            .click_at(
-                &app,
-                &state.network,
-                &settings,
-                px,
-                py,
-                chat_id,
-                agent_id,
-                &state.webview,
-            )
-            .await?
-    } else if let Some(idx) = link_index {
-        state
-            .desktop
-            .click_link(
-                &app,
-                &state.network,
-                &settings,
-                idx,
-                chat_id,
-                agent_id,
-                &state.webview,
-            )
-            .await?
-    } else {
-        return Err("Укажите linkIndex, selector или координаты x/y".into());
-    };
-    settings_engine::audit_log(&settings, "browser", &format!("agent-browser click: {msg}"));
-    Ok(msg)
-}
-
-#[tauri::command]
-async fn open_browser_url(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    url: String,
-    chat_id: Option<String>,
-    agent_id: Option<String>,
-) -> Result<network::NetworkRequestLog, String> {
-    let settings = state.settings.lock().clone();
-    if !settings.devices.browser_automation_enabled {
-        return Err("Управление браузером отключено в Настройки → Устройства".into());
-    }
-    let allow = desktop_agent::internet_allowed(&settings, chat_id.as_deref());
-    if !allow {
-        return Err("Интернет отключён для этого чата".into());
-    }
-
-    let preview = if settings.devices.desktop_control_enabled {
-        state.desktop.set_dual_mouse(true, &app);
-        state
-            .desktop
-            .navigate(
-                &app,
-                &state.network,
-                &settings,
-                &url,
-                chat_id.clone(),
-                agent_id.clone(),
-                &state.webview,
-            )
-            .await
-            .unwrap_or_else(|e| format!("Ошибка агент-браузера: {e}"))
-    } else {
-        open_system_url(&url)?;
-        "Открыто во внешнем браузере".into()
-    };
-
-    settings_engine::audit_log(
-        &settings,
-        "browser",
-        &format!("open url={url} chat={chat_id:?} agent={agent_id:?}"),
-    );
-    let log = network::NetworkRequestLog {
-        id: uuid::Uuid::new_v4().to_string(),
-        agent_id,
-        chat_id,
-        method: if settings.devices.desktop_control_enabled {
-            "AGENT_BROWSER".into()
-        } else {
-            "OPEN".into()
-        },
-        url: url.clone(),
-        status: Some(200),
-        request_headers: std::collections::HashMap::new(),
-        response_preview: preview,
-        duration_ms: 0,
-        blocked: false,
-        block_reason: None,
-        timestamp: chrono::Utc::now(),
-    };
-    state.network.record_log(log.clone());
-    Ok(log)
-}
-
-#[tauri::command]
-async fn agent_fetch(
-    state: State<'_, AppState>,
-    url: String,
-    chat_id: Option<String>,
-    agent_id: Option<String>,
-) -> Result<network::NetworkRequestLog, String> {
-    let settings = state.settings.lock().clone();
-    let allow = chat_id
-        .as_ref()
-        .and_then(|id| settings.per_chat_overrides.get(id))
-        .and_then(|o| o.allow_internet)
-        .unwrap_or(settings.network.allow_internet);
-    state
-        .network
-        .fetch(FetchParams {
-            url,
-            method: "GET".into(),
-            body: None,
-            agent_id,
-            chat_id,
-            allow_internet: allow,
-            isolation_mode: settings.network.isolation_mode.clone(),
-            api_endpoints: settings.network.api_only_endpoints.clone(),
-            data_exfiltration_guard: settings.security.data_exfiltration_guard,
-            audit_enabled: settings.security.audit_log_enabled,
-            block_private_ips: settings.network.block_private_ips,
-            network_fingerprint_check: settings.security.network_fingerprint_check,
-        })
-        .await
+    let policy = FetchPolicy::from_settings(&settings, settings.network.allow_internet);
+    state.network.search(&query, &policy, None, None).await.map(|(text, _)| text)
 }
 
 #[tauri::command]
@@ -484,56 +308,11 @@ fn get_network_logs(state: State<'_, AppState>) -> Vec<network::NetworkRequestLo
 }
 
 #[tauri::command]
-async fn web_search(
-    state: State<'_, AppState>,
-    query: String,
-    agent_id: Option<String>,
-    chat_id: Option<String>,
-) -> Result<network::NetworkRequestLog, String> {
-    let settings = state.settings.lock().clone();
-    let allow = chat_id
-        .as_ref()
-        .and_then(|id| settings.per_chat_overrides.get(id))
-        .and_then(|o| o.allow_internet)
-        .unwrap_or(settings.network.allow_internet);
-    state
-        .network
-        .web_search(&query, agent_id, chat_id, allow, &settings)
-        .await
+fn get_audit_logs(max_lines: Option<usize>) -> Vec<String> {
+    settings_engine::read_audit_log_tail(max_lines.unwrap_or(200))
 }
 
-fn open_system_url(url: &str) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| format!("Не удалось открыть браузер: {e}"))?;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(url)
-            .spawn()
-            .map_err(|e| format!("Не удалось открыть браузер: {e}"))?;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(url)
-            .spawn()
-            .map_err(|e| format!("Не удалось открыть браузер: {e}"))?;
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
-    {
-        let _ = url;
-        return Err("Платформа не поддерживает открытие браузера".into());
-    }
-    Ok(())
-}
+// ─── Память ─────────────────────────────────────────────────────────────────
 
 #[tauri::command]
 fn get_memory_stm(state: State<'_, AppState>, chat_id: String) -> Vec<memory::StmEntry> {
@@ -541,10 +320,7 @@ fn get_memory_stm(state: State<'_, AppState>, chat_id: String) -> Vec<memory::St
 }
 
 #[tauri::command]
-fn get_memory_ltm(
-    state: State<'_, AppState>,
-    chat_id: Option<String>,
-) -> Vec<memory::MemoryEntry> {
+fn get_memory_ltm(state: State<'_, AppState>, chat_id: Option<String>) -> Vec<memory::MemoryEntry> {
     state.memory.get_all_ltm(chat_id.as_deref())
 }
 
@@ -552,83 +328,26 @@ fn get_memory_ltm(
 fn transfer_memory(
     state: State<'_, AppState>,
     entry_ids: Vec<String>,
-    from_chat: String,
     to_chat: String,
-    from_model: String,
-    to_model: String,
-    memory_type: String,
-) -> memory::MemoryTransferRequest {
-    state.memory.transfer_memory(
-        entry_ids,
-        &from_chat,
-        &to_chat,
-        &from_model,
-        &to_model,
-        &memory_type,
-    )
+) -> Result<memory::MemoryTransferResult, String> {
+    let settings = state.settings.lock().clone();
+    if !settings.memory.cross_chat_transfer {
+        return Err("Перенос между чатами выключен в настройках памяти".into());
+    }
+    settings_engine::audit_log(&settings, "memory", &format!("перенос записей: {}", entry_ids.len()));
+    state.memory.transfer_memory(&entry_ids, &to_chat, None)
 }
 
 #[tauri::command]
-fn consolidate_memory(
-    state: State<'_, AppState>,
-    chat_id: String,
-    model_id: String,
-) -> Option<memory::MemoryEntry> {
+fn consolidate_memory(state: State<'_, AppState>, chat_id: String, model_id: String) -> Option<memory::MemoryEntry> {
     state.memory.consolidate_stm_to_ltm(&chat_id, &model_id)
 }
 
-#[tauri::command]
-async fn run_agent_team(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    group_id: String,
-    prompt: String,
-    chat_id: Option<String>,
-) -> Result<agents::AgentTask, String> {
-    let settings = state.settings.lock().clone();
-    let inference = Arc::clone(&state.inference);
-    state
-        .agents
-        .run_team_task(
-            &settings,
-            &group_id,
-            &prompt,
-            &state.memory,
-            &state.network,
-            &inference,
-            &state.desktop,
-            &state.webview,
-            &state.cancel,
-            app,
-            chat_id,
-        )
-        .await
-}
+// ─── Модели ─────────────────────────────────────────────────────────────────
 
 #[tauri::command]
-fn list_agent_tasks(state: State<'_, AppState>) -> Vec<agents::AgentTask> {
-    state.agents.list_tasks()
-}
-
-#[tauri::command]
-fn load_model(state: State<'_, AppState>, path: String, name: String) -> Result<inference::ModelInfo, String> {
-    let settings = state.settings.lock();
-    state
-        .inference
-        .load_model(&path, &name, settings.security.model_integrity_verify)
-}
-
-#[tauri::command]
-async fn download_huggingface_model(
-    state: State<'_, AppState>,
-    repo: String,
-) -> Result<inference::DownloadResult, String> {
-    state.inference.download_huggingface(&repo).await
-}
-
-#[tauri::command]
-fn get_models_directory() -> String {
-    inference::models_directory().to_string_lossy().to_string()
+fn list_models(state: State<'_, AppState>) -> Vec<inference::ModelInfo> {
+    state.inference.list_models()
 }
 
 #[tauri::command]
@@ -637,73 +356,62 @@ fn scan_local_models(state: State<'_, AppState>) -> Vec<inference::ModelInfo> {
 }
 
 #[tauri::command]
-fn verify_model(state: State<'_, AppState>, model_id: String) -> Result<bool, String> {
-    let settings = state.settings.lock();
+fn load_model(state: State<'_, AppState>, path: String) -> Result<inference::ModelInfo, String> {
+    state.inference.load_model(&path)
+}
+
+#[tauri::command]
+async fn verify_model(state: State<'_, AppState>, model_id: String) -> Result<bool, String> {
+    let inference = Arc::clone(&state.inference);
+    blocking(move || inference.verify_model(&model_id)).await?
+}
+
+#[tauri::command]
+fn get_models_directory() -> String {
+    inference::models_directory().to_string_lossy().into()
+}
+
+#[tauri::command]
+async fn search_huggingface_models(
+    state: State<'_, AppState>,
+    query: String,
+    limit: Option<u32>,
+) -> Result<Vec<inference::HfModelHit>, String> {
+    let settings = state.settings.lock().clone();
     state
         .inference
-        .verify_model(&model_id, settings.security.model_integrity_verify)
+        .search_huggingface(&settings, &query, limit.unwrap_or(20))
+        .await
 }
 
 #[tauri::command]
-fn list_models(state: State<'_, AppState>) -> Vec<inference::ModelInfo> {
-    state.inference.list_models()
-}
-
-#[tauri::command]
-fn get_device_status(state: State<'_, AppState>) -> devices::DeviceStatus {
+async fn download_huggingface_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    repo: String,
+) -> Result<inference::DownloadResult, String> {
     let settings = state.settings.lock().clone();
-    devices::DeviceManager::get_status(&settings.devices)
+    let id = repo.clone();
+    let progress = move |received: u64, total: u64| {
+        let _ = app.emit(
+            "model-download",
+            serde_json::json!({ "repo": id, "received": received, "total": total }),
+        );
+    };
+    state.inference.download_huggingface(&settings, &repo, &progress).await
 }
 
 #[tauri::command]
-fn capture_screen(state: State<'_, AppState>) -> devices::CaptureResult {
-    let settings = state.settings.lock().clone();
-    devices::DeviceManager::capture_screen(&settings.devices)
-}
-
-#[tauri::command]
-fn capture_audio(state: State<'_, AppState>) -> devices::CaptureResult {
-    let settings = state.settings.lock().clone();
-    devices::DeviceManager::capture_audio(&settings.devices)
-}
-
-#[tauri::command]
-fn capture_camera(state: State<'_, AppState>) -> devices::CaptureResult {
-    let settings = state.settings.lock().clone();
-    devices::DeviceManager::capture_camera(&settings.devices)
-}
-
-#[tauri::command]
-fn ocr_screen(state: State<'_, AppState>) -> devices::CaptureResult {
-    let settings = state.settings.lock().clone();
-    devices::DeviceManager::ocr_screen(&settings.devices)
-}
-
-#[tauri::command]
-fn transcribe_audio(state: State<'_, AppState>) -> devices::CaptureResult {
-    let settings = state.settings.lock().clone();
-    devices::DeviceManager::transcribe_audio(&settings.devices)
-}
-
-#[tauri::command]
-fn get_system_info(state: State<'_, AppState>) -> serde_json::Value {
-    let settings = state.settings.lock().clone();
-    serde_json::json!({
-        "ramLimitMb": settings.system.ram_limit_mb,
-        "cpuCores": settings.system.cpu_cores,
-        "threadCount": settings.system.thread_count,
-        "gpuLayers": settings.system.gpu_layers,
-        "computeDevice": settings.system.compute_device,
-        "gpuMemoryMb": settings.system.gpu_memory_mb,
-        "platform": std::env::consts::OS,
-        "arch": std::env::consts::ARCH,
-    })
+async fn download_starter_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<inference::DownloadResult, String> {
+    download_huggingface_model(app, state, InferenceEngine::STARTER_MODEL_REPO.into()).await
 }
 
 #[tauri::command]
 fn get_llama_runtime_status(state: State<'_, AppState>) -> llama_runtime::LlamaRuntimeStatus {
-    let settings = state.settings.lock();
-    llama_runtime::runtime_status_for(&settings)
+    llama_runtime::runtime_status_for(&state.settings.lock())
 }
 
 #[tauri::command]
@@ -711,94 +419,126 @@ async fn ensure_llama_runtime(
     state: State<'_, AppState>,
     force: Option<bool>,
 ) -> Result<llama_runtime::LlamaRuntimeStatus, String> {
-    let prefer_gpu = {
-        let s = state.settings.lock();
-        matches!(s.system.compute_device.as_str(), "gpu" | "auto")
-    };
-    llama_runtime::ensure_llama_cli(force.unwrap_or(false), prefer_gpu).await?;
-    Ok(llama_runtime::runtime_status_for(&state.settings.lock()))
+    let settings = state.settings.lock().clone();
+    llama_runtime::ensure_llama_cli(force.unwrap_or(false), &settings).await?;
+    Ok(llama_runtime::runtime_status_for(&settings))
+}
+
+// ─── Устройства ─────────────────────────────────────────────────────────────
+
+#[tauri::command]
+fn get_device_status(state: State<'_, AppState>) -> devices::DeviceStatus {
+    devices::get_status(&state.settings.lock().devices)
+}
+
+#[tauri::command]
+async fn capture_screen(state: State<'_, AppState>, ocr: bool) -> Result<devices::CaptureResult, String> {
+    let s = state.settings.lock().devices.clone();
+    blocking(move || devices::capture_screen(&s, ocr)).await
+}
+
+#[tauri::command]
+async fn capture_audio(state: State<'_, AppState>, transcribe: bool) -> Result<devices::CaptureResult, String> {
+    let s = state.settings.lock().devices.clone();
+    blocking(move || devices::capture_audio(&s, transcribe)).await
+}
+
+#[tauri::command]
+async fn capture_camera(state: State<'_, AppState>) -> Result<devices::CaptureResult, String> {
+    let s = state.settings.lock().devices.clone();
+    blocking(move || devices::capture_camera(&s)).await
+}
+
+#[tauri::command]
+fn get_system_info(state: State<'_, AppState>) -> serde_json::Value {
+    serde_json::json!({
+        "ramLimitMb": state.settings.lock().system.ram_limit_mb,
+        "platform": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "version": env!("CARGO_PKG_VERSION"),
+    })
+}
+
+fn init_logging(level: &str) {
+    let level = level.parse().unwrap_or(tracing::Level::INFO);
+    let _ = tracing_subscriber::fmt().with_max_level(level).try_init();
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tracing_subscriber::fmt::init();
     let settings = load_settings();
-    let memory = Arc::new(MemoryStore::new());
-    memory.set_encrypt_at_rest(settings.security.encrypt_memory_at_rest);
-    let prefer_gpu = matches!(settings.system.compute_device.as_str(), "gpu" | "auto");
-    let need_cli = settings_engine::runtime_needs_external_cli(&settings);
-    let app_state = AppState {
+    init_logging(&settings.advanced.log_level);
+    settings_engine::prune_audit_log(settings.security.audit_log_retention_days);
+    let memory = MemoryStore::new();
+    if let Err(e) = memory.configure(
+        settings.security.encrypt_memory_at_rest,
+        settings.memory.ltm_max_entries,
+    ) {
+        tracing::error!("память: {e}");
+    }
+    let state = AppState {
         settings: Mutex::new(settings),
-        memory,
+        memory: Arc::new(memory),
         network: Arc::new(NetworkManager::new()),
         inference: Arc::new(InferenceEngine::new()),
-        agents: Arc::new(AgentOrchestrator::new()),
-        cancel: Arc::new(CancelRegistry::new()),
-        desktop: Arc::new(DesktopAgent::new()),
-        webview: Arc::new(AgentWebView::new()),
+        agents: Arc::default(),
+        cancel: Arc::default(),
+        desktop: Arc::default(),
+        webview: Arc::default(),
     };
-
-    if need_cli {
-        tauri::async_runtime::spawn(async move {
-            if !llama_runtime::resolve_cli_binary().is_some() {
-                let _ = llama_runtime::ensure_llama_cli(false, prefer_gpu).await;
-            }
-        });
-    }
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_shell::init())
-        .manage(app_state)
+        .manage(state)
         .invoke_handler(tauri::generate_handler![
             get_settings,
             update_settings,
             reset_settings_cmd,
+            sync_chat_overrides,
+            forget_chat,
             send_chat,
             stop_chat,
-            sync_chat_overrides,
-            get_audit_logs,
+            run_agent_team,
+            stop_agent_team,
+            stop_agent_member,
+            list_skills,
+            save_skill,
+            import_skill,
+            delete_skill,
             get_desktop_agent_state,
-            set_agent_webview_live,
-            show_agent_webview,
-            hide_agent_webview,
-            virtual_mouse_move,
-            virtual_mouse_scroll,
             browser_navigate_in_app,
             browser_search_in_app,
             browser_click_in_app,
-            open_browser_url,
-            agent_fetch,
-            get_network_logs,
+            set_agent_webview_live,
+            show_agent_webview,
             web_search,
+            get_network_logs,
+            get_audit_logs,
             get_memory_stm,
             get_memory_ltm,
             transfer_memory,
             consolidate_memory,
-            run_agent_team,
-            stop_agent_team,
-            stop_agent_member,
-            list_agent_tasks,
-            ensure_starter_model,
-            download_starter_model,
-            search_huggingface_models,
-            load_model,
-            download_huggingface_model,
-            get_models_directory,
-            scan_local_models,
-            verify_model,
             list_models,
+            scan_local_models,
+            load_model,
+            verify_model,
+            get_models_directory,
+            search_huggingface_models,
+            download_huggingface_model,
+            download_starter_model,
+            get_llama_runtime_status,
+            ensure_llama_runtime,
             get_device_status,
             capture_screen,
             capture_audio,
             capture_camera,
-            ocr_screen,
-            transcribe_audio,
             get_system_info,
-            get_llama_runtime_status,
-            ensure_llama_runtime,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Silenium");
+        .build(tauri::generate_context!())
+        .expect("не удалось запустить Silenium")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                llama_cli::shutdown();
+            }
+        });
 }

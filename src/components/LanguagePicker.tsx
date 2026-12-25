@@ -1,12 +1,11 @@
+import { version } from "../../package.json";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../store/appStore";
 import { api } from "../api/tauri";
-import "../styles/welcome.css";
+import { Icon } from "./ui/Icon";
+import { Safelight } from "./ui/Safelight";
 
-const LANGUAGES = [
-  { code: "ru", flag: "🇷🇺", native: "Русский", sub: "Russian" },
-  { code: "en", flag: "🇬🇧", native: "English", sub: "Английский" },
-] as const;
+const LANGUAGES = [["ru", "Русский"], ["en", "English"]] as const;
 
 export function LanguagePicker() {
   const { t, i18n } = useTranslation();
@@ -17,46 +16,29 @@ export function LanguagePicker() {
     localStorage.setItem("silenium-lang", lang);
     const base = settings ?? (await api.getSettings());
     const updated = { ...base, language: lang };
-    await api.updateSettings(updated as never);
+    await api.updateSettings(updated);
     setSettings(updated);
     setPhase("onboarding");
   };
 
   return (
-    <div className="lang-screen">
-      <div className="lang-bg" />
-      <div className="lang-inner">
-        <div className="lang-logo-block">
-          <div className="lang-logo">Si</div>
+    <div className="welcome">
+      <div className="welcome-box">
+        <Safelight />
+        <div className="lang-hero">
           <h1>{t("app.name")}</h1>
           <p>{t("app.tagline")}</p>
         </div>
-
-        <div className="lang-card">
-          <h2>{t("language.title")}</h2>
-          <p className="lang-sub">{t("language.subtitle")}</p>
-
-          <div className="lang-list">
-            {LANGUAGES.map((l) => (
-              <button type="button" key={l.code} className="lang-item" onClick={() => select(l.code)}>
-                <span className="lang-item-flag">{l.flag}</span>
-                <div className="lang-item-text">
-                  <div className="lang-item-native">{l.native}</div>
-                  <div className="lang-item-sub">{l.sub}</div>
-                </div>
-                <span className="lang-item-arrow">→</span>
-              </button>
-            ))}
-          </div>
-
-          <div className="lang-feats">
-            <span>{t("language.features.local")}</span>
-            <span>{t("language.features.secure")}</span>
-            <span>{t("language.features.innovative")}</span>
-          </div>
+        <h2>{t("language.title")}</h2>
+        <div className="lang-list">
+          {LANGUAGES.map(([code, name]) => (
+            <button type="button" key={code} className="lang-item" onClick={() => select(code)}>
+              {name}<Icon name="chevron" />
+            </button>
+          ))}
         </div>
-
-        <p className="lang-ver mono">v1.0.0 · eturnercus</p>
+        <p className="field-hint">{t("language.subtitle")}</p>
+        <p className="lang-ver">Silenium {version}, eturnercus</p>
       </div>
     </div>
   );

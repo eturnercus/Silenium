@@ -1,46 +1,60 @@
-import { useCallback, useEffect, useState } from "react";
+import { create } from "zustand";
+import { useEffect } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { api, ModelInfo } from "../api/tauri";
+import { isTauri } from "../api/browserFallback";
 
-export function useModels(autoLoad = true) {
-  const [models, setModels] = useState<ModelInfo[]>([]);
-  const [modelsDir, setModelsDir] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [starterError, setStarterError] = useState<string | null>(null);
+interface ModelsStore {
+  models: ModelInfo[];
+  modelsDir: string;
+  loading: boolean;
+  loaded: boolean;
+  /** Ход загрузки по репозиториям, от 0 до 1. */
+  progress: Record<string, number>;
+  refresh: () => Promise<void>;
+}
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+/** Список общий для всех экранов: скачанная модель видна везде сразу. */
+const useModelsStore = create<ModelsStore>((set) => ({
+  models: [],
+  modelsDir: "",
+  loading: false,
+  loaded: false,
+  progress: {},
+  refresh: async () => {
+    set({ loading: true, loaded: true });
     try {
-      const [list, dir] = await Promise.all([
-        api.listModels(),
-        api.getModelsDirectory(),
-      ]);
-      const hasReal = list.some((m) => m.path && m.loaded);
-      setStarterError(null);
-      if (!hasReal) {
-        try {
-          const starter = await api.ensureStarterModel();
-          if (starter) {
-            const next = await api.listModels();
-            setModels(next);
-            setModelsDir(dir);
-            setLoading(false);
-            return;
-          }
-        } catch (e) {
-          setStarterError(String(e));
-        }
-      }
-      setModels(list);
-      setModelsDir(dir);
-    } catch {
-      setModels([{ id: "default", name: "Default", format: "gguf", source: "builtin", loaded: true } as ModelInfo]);
+      const [models, modelsDir] = await Promise.all([api.listModels(), api.getModelsDirectory()]);
+      set({ models, modelsDir });
+    } finally {
+      set({ loading: false });
     }
-    setLoading(false);
-  }, []);
+  },
+}));
 
+export const STARTER_ID = "silenium-starter";
+export const STARTER_REPO = "bartowski/SmolLM2-360M-Instruct-GGUF";
+
+export function useModels() {
+  const store = useModelsStore();
   useEffect(() => {
-    if (autoLoad) refresh();
-  }, [autoLoad, refresh]);
+    if (!useModelsStore.getState().loaded) store.refresh().catch(console.error);
+  }, []);
+  return store;
+}
 
-  return { models, modelsDir, loading, starterError, refresh };
+export function useDownloadProgress() {
+  useEffect(() => {
+    if (!isTauri()) return;
+    const unlisten = listen<{ repo: string; received: number; total: number }>(
+      "model-download",
+      ({ payload: p }) =>
+        useModelsStore.setState((s) => ({
+          progress: { ...s.progress, [p.repo]: p.total ? p.received / p.total : 0 },
+        }))
+    );
+    return () => {
+      unlisten.then((fn) => fn()).catch(() => {});
+    };
+  }, []);
 }

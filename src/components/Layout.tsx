@@ -1,55 +1,42 @@
-import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../store/appStore";
 import { api } from "../api/tauri";
 import { ChatSidebar } from "./chats/ChatSidebar";
+import { Icon, IconName } from "./ui/Icon";
+import { Safelight } from "./ui/Safelight";
 import i18n from "../i18n";
 
-const NAV: { key: string; icon: string }[] = [
-  { key: "chats", icon: "💬" },
-  { key: "agents", icon: "🤝" },
-  { key: "models", icon: "🧠" },
-  { key: "memory", icon: "💾" },
-  { key: "network", icon: "🌐" },
-  { key: "devices", icon: "📷" },
-  { key: "settings", icon: "⚙️" },
-  { key: "help", icon: "❓" },
-];
+const NAV: IconName[] = ["chats", "agents", "skills", "models", "memory", "network", "devices", "settings", "help"];
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const { t, i18n: i18nInst } = useTranslation();
   const { activeView, setActiveView, settings, setSettings } = useAppStore();
-  const [sys, setSys] = useState<Record<string, unknown>>({});
 
   const switchLang = async (lang: "ru" | "en") => {
     i18n.changeLanguage(lang);
     localStorage.setItem("silenium-lang", lang);
     if (!settings) return;
     const updated = { ...settings, language: lang };
-    await api.updateSettings(updated as never);
+    await api.updateSettings(updated);
     setSettings(updated);
   };
-
-  useEffect(() => {
-    api.getSystemInfo().then(setSys).catch(() => {});
-  }, []);
 
   const showChatPanel = activeView === "chats";
 
   return (
     <div className="m3-app">
       <nav className="m3-rail">
-        <div className="m3-rail-logo">Si</div>
-        {NAV.map(({ key, icon }) => (
+        <Safelight />
+        {NAV.map((key) => (
           <button
             key={key}
             type="button"
             className={`m3-rail-btn ${activeView === key ? "active" : ""}`}
             onClick={() => setActiveView(key)}
-            title={t(`nav.${key}`)}
+            aria-current={activeView === key ? "page" : undefined}
           >
-            <span className="m3-rail-icon">{icon}</span>
-            <span className="m3-rail-label">{t(`nav.${key}`)}</span>
+            <Icon name={key} />
+            {t(`nav.${key}`)}
           </button>
         ))}
       </nav>
@@ -66,8 +53,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <button type="button" className={i18nInst.language === "ru" ? "active" : ""} onClick={() => switchLang("ru")}>RU</button>
             <button type="button" className={i18nInst.language === "en" ? "active" : ""} onClick={() => switchLang("en")}>EN</button>
           </div>
-          <span className="m3-chip">RAM {String(sys.ramLimitMb ?? "—")} MB</span>
-          <span className="m3-chip">{String(sys.platform ?? "linux")}</span>
         </header>
         <div className="m3-content">{children}</div>
       </div>

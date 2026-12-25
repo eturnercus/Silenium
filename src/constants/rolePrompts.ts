@@ -52,18 +52,18 @@ export const ROLE_DEFAULT_PROMPTS: Record<string, { ru: string; en: string }> = 
 };
 
 export const ROLE_DEFAULT_TOKENS: Record<string, number> = {
-  leader: 3072,
-  summarizer: 4096,
-  programmer: 4096,
-  researcher: 3072,
-  analyst: 2560,
-  reviewer: 2048,
-  creative: 3072,
-  translator: 2048,
-  fact_checker: 2048,
-  router: 1024,
-  worker: 2048,
-  custom_manager: 3072,
+  leader: 1024,
+  summarizer: 2048,
+  programmer: 2048,
+  researcher: 1536,
+  analyst: 1536,
+  reviewer: 1024,
+  creative: 1536,
+  translator: 1536,
+  fact_checker: 1024,
+  router: 256,
+  worker: 1536,
+  custom_manager: 1024,
 };
 
 export function roleDefaultPrompt(roleId: string, lang: "ru" | "en"): string {
@@ -77,7 +77,7 @@ const LEGACY_EN_PROMPTS: Record<string, string> = {
 };
 
 export function isAutoPromptMember(
-  member: AgentMember & { systemPromptCustomized?: boolean },
+  member: AgentMember,
   lang: "ru" | "en"
 ): boolean {
   if (member.systemPromptCustomized) return false;
@@ -91,11 +91,11 @@ export function isAutoPromptMember(
 }
 
 export function applyRoleDefaults(
-  member: AgentMember & { systemPromptCustomized?: boolean },
+  member: AgentMember,
   roleId: string,
   lang: "ru" | "en"
-): Partial<AgentMember & { systemPromptCustomized?: boolean }> {
-  const patch: Partial<AgentMember & { systemPromptCustomized?: boolean }> = { role: roleId };
+): Partial<AgentMember> {
+  const patch: Partial<AgentMember> = { role: roleId };
   if (isAutoPromptMember(member, lang)) {
     patch.systemPrompt = roleDefaultPrompt(roleId, lang);
     patch.systemPromptCustomized = false;

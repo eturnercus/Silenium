@@ -1,20 +1,18 @@
 use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+/// Флаги остановки. Идентификаторы вида `задача:агент` вложены в `задача`:
+/// остановка задачи останавливает и всех её агентов.
+#[derive(Default)]
 pub struct CancelRegistry {
     flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
-    cli_child: Mutex<Option<Child>>,
 }
 
 impl CancelRegistry {
     pub fn new() -> Self {
-        Self {
-            flags: Mutex::new(HashMap::new()),
-            cli_child: Mutex::new(None),
-        }
+        Self::default()
     }
 
     pub fn begin(&self, id: &str) -> Arc<AtomicBool> {
@@ -31,30 +29,45 @@ impl CancelRegistry {
     }
 
     pub fn cancel(&self, id: &str) {
-        if let Some(f) = self.flags.lock().get(id) {
-            f.store(true, Ordering::SeqCst);
+        let children = format!("{id}:");
+        for (key, flag) in self.flags.lock().iter() {
+            if key == id || key.starts_with(&children) {
+                flag.store(true, Ordering::SeqCst);
+            }
         }
-        if let Some(mut child) = self.cli_child.lock().take() {
-            let _ = child.kill();
+    }
+
+    /// Снимает флаг, только если его не заменил более новый запуск с тем же идентификатором.
+    pub fn finish(&self, id: &str, flag: &Arc<AtomicBool>) {
+        let mut flags = self.flags.lock();
+        if flags.get(id).is_some_and(|f| Arc::ptr_eq(f, flag)) {
+            flags.remove(id);
         }
-    }
-
-    pub fn finish(&self, id: &str) {
-        self.flags.lock().remove(id);
-        *self.cli_child.lock() = None;
-    }
-
-    pub fn set_cli_child(&self, child: Child) {
-        *self.cli_child.lock() = Some(child);
-    }
-
-    pub fn take_cli_child(&self) -> Option<Child> {
-        self.cli_child.lock().take()
     }
 }
 
-impl Default for CancelRegistry {
-    fn default() -> Self {
-        Self::new()
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancelling_task_cancels_its_agents_only() {
+        let r = CancelRegistry::new();
+        let task = r.begin("t1");
+        let agent = r.begin("t1:a");
+        let other = r.begin("t10:a");
+        r.cancel("t1");
+        assert!(task.load(Ordering::SeqCst) && agent.load(Ordering::SeqCst));
+        assert!(!other.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn finishing_old_run_keeps_new_flag() {
+        let r = CancelRegistry::new();
+        let old = r.begin("c");
+        let new = r.begin("c");
+        r.finish("c", &old);
+        r.cancel("c");
+        assert!(new.load(Ordering::SeqCst));
     }
 }

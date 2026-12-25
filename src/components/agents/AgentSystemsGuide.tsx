@@ -13,7 +13,7 @@ import type { AgentMember } from "../../api/tauri";
 type Props = {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-  selectedMember?: AgentMember & { systemPromptCustomized?: boolean };
+  selectedMember?: AgentMember;
   onApplyRole?: (roleId: string) => void;
 };
 
@@ -28,8 +28,8 @@ export function AgentSystemsGuide({ open: controlledOpen, onOpenChange, selected
 
   return (
     <div className="agent-guide">
-        <div className="agent-guide-panel scroll-y">
-          <p className="agent-guide-lead">{t("agents.guide.lead")}</p>
+        <div className="agent-guide-panel card">
+          <p className="page-intro-desc">{t("agents.guide.lead")}</p>
 
           <section>
             <h4>{t("agents.guide.rolesTitle")}</h4>
@@ -39,9 +39,8 @@ export function AgentSystemsGuide({ open: controlledOpen, onOpenChange, selected
                 <li key={r.id} className="agent-guide-role-item">
                   <div>
                     <strong>{r[lang]}</strong>
-                    <span className="mono"> · {r.id}</span>
                     <p className="agent-guide-role-desc">{ROLE_DEFAULT_PROMPTS[r.id]?.[lang]}</p>
-                    <span className="field-hint">{t("agents.guide.suggestedTokens")}: {ROLE_DEFAULT_TOKENS[r.id] ?? 2048}</span>
+                    <span className="field-hint">{t("agents.guide.suggestedTokens")}: {ROLE_DEFAULT_TOKENS[r.id]}</span>
                   </div>
                   {onApplyRole && selectedMember && (
                     <button type="button" className="m3-tonal-btn sm" onClick={() => onApplyRole(r.id)}>
@@ -60,7 +59,7 @@ export function AgentSystemsGuide({ open: controlledOpen, onOpenChange, selected
               {ORCHESTRATION_STRATEGIES.map((s) => (
                 <li key={s.id}>
                   <strong>{s[lang]}</strong>
-                  <span className="mono"> · {s.id}</span>
+                  : {t(`agents.modeDesc.${s.id}`)}
                 </li>
               ))}
             </ul>
@@ -69,7 +68,7 @@ export function AgentSystemsGuide({ open: controlledOpen, onOpenChange, selected
           <section>
             <h4>{t("agents.guide.toolsTitle")}</h4>
             <p className="field-hint">{t("agents.guide.toolsHint")}</p>
-            <div className="agent-guide-chips">
+            <div className="chips">
               {AGENT_TOOLS.map((tool) => (
                 <span key={tool.id} className="m3-chip">{tool[lang]}</span>
               ))}
@@ -80,7 +79,7 @@ export function AgentSystemsGuide({ open: controlledOpen, onOpenChange, selected
             <h4>{t("agents.guide.triggersTitle")}</h4>
             <ul className="agent-guide-list">
               {TRIGGER_CONDITIONS.map((tr) => (
-                <li key={tr.id}><strong>{tr[lang]}</strong><span className="mono"> · {tr.id}</span></li>
+                <li key={tr.id}><strong>{tr[lang]}</strong></li>
               ))}
             </ul>
           </section>
@@ -90,7 +89,7 @@ export function AgentSystemsGuide({ open: controlledOpen, onOpenChange, selected
             <p className="field-hint">{t("agents.tip.conflict")}</p>
             <ul className="agent-guide-list">
               {CONFLICT_MODES.map((c) => (
-                <li key={c.id}><strong>{c[lang]}</strong><span className="mono"> · {c.id}</span></li>
+                <li key={c.id}><strong>{c[lang]}</strong></li>
               ))}
             </ul>
           </section>

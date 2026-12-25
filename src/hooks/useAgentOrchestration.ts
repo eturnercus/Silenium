@@ -19,6 +19,7 @@ export interface AgentOrchestrationEvent {
 
 export function useAgentOrchestration() {
   const pushMonitorEvent = useAppStore((s) => s.pushMonitorEvent);
+  const finalizeAgentStream = useAppStore((s) => s.finalizeAgentStream);
   const setActiveAgentTask = useAppStore((s) => s.setActiveAgentTask);
 
   useEffect(() => {
@@ -30,16 +31,18 @@ export function useAgentOrchestration() {
       }
       if (p.phase === "task_done") {
         setActiveAgentTask(null);
+        finalizeAgentStream(p.taskId);
       }
+      if (p.phase === "agent_done" && p.agentId) finalizeAgentStream(p.taskId, p.agentId);
       pushMonitorEvent({
-        id: `orch-${p.taskId}-${p.phase}-${p.agentId ?? "team"}-${Date.now()}`,
+        id: `orch-${crypto.randomUUID()}`,
         timestamp: new Date().toISOString(),
-        type: p.phase,
+        type: p.phase === "task_done" ? `task_${p.status}` : p.phase,
         taskId: p.taskId,
         agentId: p.agentId,
         agentName: p.agentName,
         message: p.message ?? `${p.groupName} · r${p.round} · ${p.orchestrationMode}${p.modelId ? ` · ${p.modelId}` : ""}`,
-        status: p.status === "running" ? "running" : p.status === "error" ? "error" : "ok",
+        status: p.status === "running" ? "running" : ["error", "failed"].includes(p.status) ? "error" : "ok",
         round: p.round,
         orchestrationMode: p.orchestrationMode,
         modelId: p.modelId,
@@ -48,5 +51,5 @@ export function useAgentOrchestration() {
     return () => {
       unlisten.then((fn) => fn()).catch(() => {});
     };
-  }, [pushMonitorEvent, setActiveAgentTask]);
+  }, [pushMonitorEvent, setActiveAgentTask, finalizeAgentStream]);
 }

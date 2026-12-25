@@ -6,17 +6,18 @@ import { Tooltip } from "../ui/Tooltip";
 import { ModelSelect } from "../models/ModelSelect";
 import { MEMORY_ACCESS_LEVELS } from "../../constants/agents";
 import { isTauri } from "../../api/browserFallback";
-import { useModels } from "../../hooks/useModels";
+import { STARTER_ID, STARTER_REPO, useModels } from "../../hooks/useModels";
 import { api } from "../../api/tauri";
+import { Icon } from "../ui/Icon";
+import { SkillPicker } from "../skills/SkillPicker";
 
-const STARTER_ID = "silenium-starter";
 
 export function ChatSettingsPanel({ chatId }: { chatId: string }) {
   const { t, i18n } = useTranslation();
   const chat = useAppStore((s) => s.chats.find((c) => c.id === chatId));
   const settings = useAppStore((s) => s.settings);
   const updateChat = useAppStore((s) => s.updateChat);
-  const { models, refresh, loading: modelsLoading } = useModels(false);
+  const { models, refresh, loading: modelsLoading, progress } = useModels();
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const lang = i18n.language === "ru" ? "ru" : "en";
@@ -26,12 +27,7 @@ export function ChatSettingsPanel({ chatId }: { chatId: string }) {
   const groups = settings?.agentGroups ?? [];
   const teamMode = Boolean(chat.agentGroupId);
   const starter = models.find((m) => m.id === STARTER_ID);
-  const starterNeedsDownload = Boolean(
-    !teamMode &&
-      (chat.modelId === STARTER_ID || chat.modelId === "default") &&
-      starter &&
-      (!starter.path || !starter.loaded)
-  );
+  const starterNeedsDownload = Boolean(!teamMode && chat.modelId === STARTER_ID && starter && !starter.path);
 
   const toggle = (key: keyof typeof chat.permissions) => {
     updateChat(chatId, { permissions: { ...chat.permissions, [key]: !chat.permissions[key] } });
@@ -53,11 +49,7 @@ export function ChatSettingsPanel({ chatId }: { chatId: string }) {
     setDownloading(true);
     setDownloadError(null);
     try {
-      const result = await api.downloadStarterModel(true);
-      if (!result.success) {
-        setDownloadError(result.message);
-        return;
-      }
+      await api.downloadStarterModel();
       await refresh();
       updateChat(chatId, { modelId: STARTER_ID });
     } catch (e) {
@@ -68,9 +60,7 @@ export function ChatSettingsPanel({ chatId }: { chatId: string }) {
   };
 
   return (
-    <div className="chat-settings-panel scroll-y">
-      <div className="chat-settings-header">{t("chat.settingsTitle")}</div>
-
+    <div className="chat-settings-panel">
       <div className="form-row">
         <label className="form-label">{t("chat.chatTitle")}</label>
         <input className="m3-input" value={chat.title} onChange={(e) => updateChat(chatId, { title: e.target.value })} />
@@ -78,17 +68,17 @@ export function ChatSettingsPanel({ chatId }: { chatId: string }) {
 
       <div className="form-row">
         <label className="form-label">{t("chat.responseMode")}</label>
-        <div className="chat-mode-toggle" role="group" aria-label={t("chat.responseMode")}>
+        <div className="segmented" role="group" aria-label={t("chat.responseMode")}>
           <button
             type="button"
-            className={`chat-mode-btn${!teamMode ? " active" : ""}`}
+            className={!teamMode ? "active" : ""}
             onClick={() => setMode("single")}
           >
             {t("chat.modeSingle")}
           </button>
           <button
             type="button"
-            className={`chat-mode-btn${teamMode ? " active" : ""}`}
+            className={teamMode ? "active" : ""}
             onClick={() => setMode("team")}
             disabled={groups.length === 0}
             title={groups.length === 0 ? t("chat.modeTeamDisabled") : undefined}
@@ -120,7 +110,7 @@ export function ChatSettingsPanel({ chatId }: { chatId: string }) {
                 disabled={downloading || modelsLoading}
                 onClick={downloadStarter}
               >
-                {downloading ? t("models.downloading") : t("chat.starterDownloadBtn")}
+                {downloading ? `${t("models.downloading")} ${Math.round((progress[STARTER_REPO] ?? 0) * 100)}%` : t("chat.starterDownloadBtn")}
               </button>
               {downloadError && <p className="field-error">{downloadError}</p>}
             </div>
@@ -156,11 +146,14 @@ export function ChatSettingsPanel({ chatId }: { chatId: string }) {
         />
       </div>
 
+      <SkillPicker value={chat.skills ?? []} onChange={(skills) => updateChat(chatId, { skills })}
+        hint={teamMode ? t("skills.teamHint") : undefined} />
+
       {!teamMode && (
       <>
       <div className="form-row">
         <label className="form-label">{t("chat.genPreset")}</label>
-        <div className="gen-preset-row" role="group">
+        <div className="segmented" role="group">
           {(
             [
               ["creative", 1.0],
@@ -172,7 +165,7 @@ export function ChatSettingsPanel({ chatId }: { chatId: string }) {
             <button
               key={key}
               type="button"
-              className={`gen-preset-btn${Math.abs(chat.temperature - temp) < 0.05 ? " active" : ""}`}
+              className={Math.abs(chat.temperature - temp) < 0.05 ? "active" : ""}
               onClick={() => updateChat(chatId, { temperature: temp })}
             >
               {t(`chat.preset${key.charAt(0).toUpperCase()}${key.slice(1)}` as "chat.presetCreative")}
@@ -190,22 +183,20 @@ export function ChatSettingsPanel({ chatId }: { chatId: string }) {
             max={2}
             className="m3-input"
             value={chat.temperature}
-            onChange={(e) => updateChat(chatId, { temperature: Number(e.target.value) })}
+            onChange={(e) => updateChat(chatId, { temperature: Math.min(2, Math.max(0, Number(e.target.value) || 0)) })}
           />
         </div>
         <div>
-          <label className="form-label" title={t("chat.maxTokensReplyHint")}>
-            {t("chat.maxTokensReply")} ⓘ
-          </label>
+          <label className="form-label" title={t("chat.maxTokensReplyHint")}>{t("chat.maxTokensReply")}</label>
           <input
             type="number"
             min={64}
-            max={2048}
+            max={8192}
             step={64}
             className="m3-input"
             value={chat.maxTokens}
             onChange={(e) =>
-              updateChat(chatId, { maxTokens: Math.min(2048, Math.max(64, Number(e.target.value))) })
+              updateChat(chatId, { maxTokens: Math.min(8192, Math.max(16, Number(e.target.value) || 512)) })
             }
           />
         </div>
@@ -215,7 +206,7 @@ export function ChatSettingsPanel({ chatId }: { chatId: string }) {
             type="number"
             className="m3-input"
             value={chat.ramLimitMb}
-            onChange={(e) => updateChat(chatId, { ramLimitMb: Number(e.target.value) })}
+            onChange={(e) => updateChat(chatId, { ramLimitMb: Math.max(1024, Number(e.target.value) || 8192) })}
           />
         </div>
       </div>
@@ -223,11 +214,11 @@ export function ChatSettingsPanel({ chatId }: { chatId: string }) {
       )}
 
       {teamMode && (
-        <p className="field-hint team-params-hint">{t("chat.teamParamsHint")}</p>
+        <p className="field-hint form-row">{t("chat.teamParamsHint")}</p>
       )}
 
       {teamMode && chat.agentGroupId && isTauri() && (
-        <div className="form-row workspace-block">
+        <div className="form-row">
           <label className="form-label">{t("chat.workspaceFolder")}</label>
           <p className="field-hint">{t("chat.workspaceHint")}</p>
           <div className="workspace-picker">
@@ -252,10 +243,11 @@ export function ChatSettingsPanel({ chatId }: { chatId: string }) {
             {chat.workspacePath && (
               <button
                 type="button"
-                className="m3-outlined-btn"
+                className="icon-btn"
+                aria-label={t("chat.workspaceClear")}
                 onClick={() => updateChat(chatId, { workspacePath: undefined })}
               >
-                ✕
+                <Icon name="close" />
               </button>
             )}
           </div>
@@ -279,10 +271,7 @@ export function ChatSettingsPanel({ chatId }: { chatId: string }) {
 
       <div className="form-row">
         <label className="form-label">{t("chat.permsTitle")}</label>
-        <div className="perm-chips">
-          {chat.permissions.internet && (
-            <p className="field-hint">{t("chat.internetSearchHint")}</p>
-          )}
+        <div className="chips">
           {(["internet", "stm", "ltm", "camera", "microphone", "screen", "files", "tools"] as const).map((k) => (
             <Tooltip key={k} text={t(`chat.permTip.${k}`)}>
               <button
@@ -295,6 +284,7 @@ export function ChatSettingsPanel({ chatId }: { chatId: string }) {
             </Tooltip>
           ))}
         </div>
+        {chat.permissions.internet && <p className="field-hint">{t("chat.internetSearchHint")}</p>}
       </div>
     </div>
   );

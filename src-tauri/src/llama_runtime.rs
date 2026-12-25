@@ -1,5 +1,3 @@
-use reqwest::redirect::Policy;
-use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,7 +10,6 @@ pub struct LlamaRuntimeStatus {
     pub cli_path: Option<String>,
     pub cli_ready: bool,
     pub version: Option<String>,
-    pub gguf_runtime: String,
     pub active_engine: String,
     pub message: String,
 }
@@ -24,43 +21,33 @@ pub fn llama_cli_dir() -> PathBuf {
     dir
 }
 
-fn cli_binary_name() -> &'static str {
+/// В новых сборках llama.cpp разовый вывод делает `llama-completion`,
+/// а `llama-cli` стал интерактивным чатом. В старых есть только `llama-cli`.
+fn cli_binary_names() -> [&'static str; 2] {
     if cfg!(windows) {
-        "llama-cli.exe"
+        ["llama-completion.exe", "llama-cli.exe"]
     } else {
-        "llama-cli"
+        ["llama-completion", "llama-cli"]
     }
 }
 
-pub fn bundled_cli_candidates() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            out.push(dir.join("llama").join(cli_binary_name()));
-            out.push(dir.join("resources").join("llama").join(cli_binary_name()));
-        }
+fn cli_dirs() -> Vec<PathBuf> {
+    let mut out = vec![llama_cli_dir()];
+    if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
+        out.push(dir.join("llama"));
+        out.push(dir.join("resources").join("llama"));
+        // Пакет .deb кладёт ресурсы в /usr/lib/Silenium.
+        out.push(dir.join("../lib/Silenium/llama"));
     }
-    out.push(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("bin")
-            .join("llama")
-            .join(cli_binary_name()),
-    );
+    #[cfg(debug_assertions)]
+    out.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bin").join("llama"));
     out
 }
 
-pub fn managed_cli_path() -> PathBuf {
-    llama_cli_dir().join(cli_binary_name())
-}
-
 pub fn resolve_cli_binary() -> Option<PathBuf> {
-    let managed = managed_cli_path();
-    if managed.is_file() {
-        return Some(managed);
-    }
-    bundled_cli_candidates()
-        .into_iter()
-        .find(|p| p.is_file())
+    cli_dirs().into_iter().find_map(|d| {
+        cli_binary_names().iter().map(|n| d.join(n)).find(|p| p.is_file())
+    })
 }
 
 pub fn embedded_available() -> bool {
@@ -72,46 +59,21 @@ pub fn runtime_status_for(settings: &crate::settings::AppSettings) -> LlamaRunti
     let cli_ready = cli_path.is_some();
     let embedded = embedded_available();
     let version = read_sidecar_version();
-    let gguf_runtime = settings.inference.gguf_runtime.clone();
-    let pref = crate::settings_engine::resolve_gguf_runtime_pref(settings);
-    let active_engine = if pref.prefer_embedded && !pref.prefer_cli {
-        "silenium_core"
-    } else if pref.prefer_cli && !pref.prefer_embedded {
-        "llama_cli"
-    } else {
-        "hybrid"
-    }
-    .to_string();
-
-    let needs_cli = crate::settings_engine::runtime_needs_external_cli(settings);
-    let message = match gguf_runtime.as_str() {
-        "silenium_core" | "embedded" => {
-            if embedded {
-                "Silenium Core активен — отдельный llama-cli не требуется.".into()
-            } else {
-                "Silenium Core недоступен в этой сборке.".into()
-            }
-        }
-        "llama_cli" | "external_cli" => {
-            if cli_ready {
-                "Режим llama-cli: внешний процесс готов.".into()
-            } else {
-                "Режим llama-cli: установите бинарник кнопкой ниже.".into()
-            }
-        }
-        _ => {
-            if embedded && cli_ready {
-                "Synaptic Auto: встроенный движок и llama-cli доступны.".into()
-            } else if embedded {
-                "Synaptic Auto: Silenium Core активен; llama-cli опционален для режима latency.".into()
-            } else if cli_ready {
-                "llama-cli готов.".into()
-            } else if needs_cli {
-                "Для выбранного режима нужен llama-cli — установите ниже.".into()
-            } else {
-                "Движок готов.".into()
-            }
-        }
+    let (active_engine, message) = match (embedded, cli_ready, crate::settings_engine::prefers_cli(settings)) {
+        (_, true, true) => ("llama_cli", "Работает внешний llama-cli."),
+        (true, false, true) => (
+            "silenium_core",
+            "llama-cli не установлен, пока отвечает встроенный движок. Установите его ниже.",
+        ),
+        (true, _, false) => ("silenium_core", "Работает встроенный движок, llama-cli не нужен."),
+        (false, true, false) => (
+            "llama_cli",
+            "Встроенного движка в этой сборке нет, работает llama-cli.",
+        ),
+        (false, false, _) => (
+            "none",
+            "Встроенного движка в этой сборке нет. Установите llama-cli, иначе модели не запустятся.",
+        ),
     };
 
     LlamaRuntimeStatus {
@@ -119,155 +81,94 @@ pub fn runtime_status_for(settings: &crate::settings::AppSettings) -> LlamaRunti
         cli_path,
         cli_ready,
         version,
-        gguf_runtime,
-        active_engine,
-        message,
+        active_engine: active_engine.into(),
+        message: message.into(),
     }
-}
-
-pub fn runtime_status() -> LlamaRuntimeStatus {
-    runtime_status_for(&crate::settings::AppSettings::default())
 }
 
 fn read_sidecar_version() -> Option<String> {
-    let path = llama_cli_dir().join("version.txt");
-    fs::read_to_string(path).ok().map(|s| s.trim().to_string())
+    let dir = resolve_cli_binary()?.parent()?.to_path_buf();
+    let tag = fs::read_to_string(dir.join("version.txt")).ok()?;
+    Some(tag.trim().to_string()).filter(|t| !t.is_empty())
 }
 
-fn write_sidecar_version(tag: &str) {
-    let _ = fs::write(llama_cli_dir().join("version.txt"), tag);
-}
-
-fn pick_asset_name(assets: &[serde_json::Value], prefer_gpu: bool) -> Option<String> {
-    let names: Vec<String> = assets
-        .iter()
-        .filter_map(|a| a.get("name").and_then(|n| n.as_str()).map(str::to_string))
-        .collect();
-
-    let pick = |patterns: &[&str]| -> Option<String> {
-        for pat in patterns {
-            if let Some(n) = names.iter().find(|n| n.contains(pat)).cloned() {
-                return Some(n);
-            }
-        }
-        None
+/// Архив для этой системы, который работает без отдельной установки CUDA или ROCm.
+fn pick_asset<'a>(names: &[&'a str], prefer_gpu: bool) -> Option<&'a str> {
+    let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+    let (system, ext) = if cfg!(windows) {
+        ("bin-win-", ".zip")
+    } else if cfg!(target_os = "macos") {
+        ("bin-macos-", ".tar.gz")
+    } else {
+        ("bin-ubuntu-", ".tar.gz")
     };
-
-    if cfg!(windows) {
-        return pick(&[
-            "bin-win-cuda-12.4-x64.zip",
-            "bin-win-vulkan-x64.zip",
-            "bin-win-cpu-x64.zip",
-        ]);
-    }
-
-    if cfg!(target_os = "linux") {
-        if prefer_gpu {
-            if let Some(n) = pick(&[
-                "bin-ubuntu-vulkan-x64",
-                "bin-ubuntu-rocm",
-                "bin-ubuntu-x64",
-            ]) {
-                return Some(n);
-            }
-        }
-        return pick(&["bin-ubuntu-x64", "bin-ubuntu-vulkan-x64"]);
-    }
-
-    if cfg!(target_os = "macos") {
-        if cfg!(target_arch = "aarch64") {
-            return pick(&["bin-macos-arm64"]);
-        }
-        return pick(&["bin-macos-x64"]);
-    }
-
-    None
+    let find = |variant: &str| {
+        let tail = format!("{system}{variant}{arch}");
+        names
+            .iter()
+            .copied()
+            .find(|n| n.starts_with("llama-") && n.strip_suffix(ext).is_some_and(|n| n.ends_with(&tail)))
+    };
+    let cpu = || find("cpu-").or_else(|| find(""));
+    if prefer_gpu { find("vulkan-").or_else(cpu) } else { cpu() }
 }
 
-pub async fn ensure_llama_cli(force: bool, prefer_gpu: bool) -> Result<LlamaRuntimeStatus, String> {
-    let dest = managed_cli_path();
-    if !force && dest.is_file() && fs::metadata(&dest).map(|m| m.len() > 1_000_000).unwrap_or(false) {
-        return Ok(runtime_status());
+pub async fn ensure_llama_cli(
+    force: bool,
+    settings: &crate::settings::AppSettings,
+) -> Result<(), String> {
+    if !force && resolve_cli_binary().is_some() {
+        return Ok(());
     }
+    let prefer_gpu = settings.system.compute_device == "gpu";
+    let client = crate::network::download_client(settings)?;
 
-    let client = Client::builder()
-        .user_agent("Silenium/1.0 (+https://github.com/eturnercus/Silenium)")
-        .redirect(Policy::limited(10))
-        .timeout(std::time::Duration::from_secs(600))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let release: serde_json::Value = client
-        .get("https://api.github.com/repos/ggml-org/llama.cpp/releases/latest")
+    // У «latest» нет готовых сборок, поэтому берём свежий выпуск, в котором нужный архив есть.
+    let releases: Vec<serde_json::Value> = client
+        .get("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=15")
         .send()
         .await
+        .and_then(|r| r.error_for_status())
         .map_err(|e| format!("GitHub API: {e}"))?
         .json()
         .await
         .map_err(|e| format!("GitHub JSON: {e}"))?;
-
-    let tag = release
-        .get("tag_name")
-        .and_then(|t| t.as_str())
-        .unwrap_or("latest")
-        .to_string();
-    let assets = release
-        .get("assets")
-        .and_then(|a| a.as_array())
-        .cloned()
-        .unwrap_or_default();
-
-    let asset_name = pick_asset_name(&assets, prefer_gpu)
-        .ok_or_else(|| "Не найден подходящий бинарник llama.cpp для этой платформы.".to_string())?;
-
-    let download_url = assets
+    let (tag, asset) = releases
         .iter()
-        .find(|a| a.get("name").and_then(|n| n.as_str()) == Some(asset_name.as_str()))
-        .and_then(|a| a.get("browser_download_url"))
-        .and_then(|u| u.as_str())
-        .ok_or_else(|| format!("URL для {asset_name} не найден"))?;
+        .find_map(|r| {
+            let assets = r.get("assets")?.as_array()?;
+            let names: Vec<&str> = assets.iter().filter_map(|a| a["name"].as_str()).collect();
+            let name = pick_asset(&names, prefer_gpu)?;
+            Some((r["tag_name"].as_str()?, assets.iter().find(|a| a["name"] == name)?))
+        })
+        .ok_or("Не найдена сборка llama.cpp для этой платформы.")?;
+    let name = asset["name"].as_str().unwrap_or_default();
+    let url = asset["browser_download_url"].as_str().ok_or("нет ссылки на архив")?;
+    let sha256 = asset["digest"]
+        .as_str()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .ok_or("GitHub не сообщил контрольную сумму архива — установка отменена")?;
 
-    let tmp_dir = llama_cli_dir().join("download-tmp");
-    let _ = fs::remove_dir_all(&tmp_dir);
-    fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
-    let archive_path = tmp_dir.join(&asset_name);
-
-    let bytes = client
-        .get(download_url)
-        .send()
-        .await
-        .map_err(|e| format!("Загрузка {asset_name}: {e}"))?
-        .bytes()
-        .await
-        .map_err(|e| format!("Чтение {asset_name}: {e}"))?;
-    fs::write(&archive_path, &bytes).map_err(|e| e.to_string())?;
-
-    let extract_dir = tmp_dir.join("extract");
-    fs::create_dir_all(&extract_dir).map_err(|e| e.to_string())?;
-    extract_archive(&archive_path, &extract_dir)?;
-
-    let cli = find_cli_in_tree(&extract_dir).ok_or_else(|| {
-        format!("llama-cli не найден внутри {asset_name}. Попробуйте переустановить.")
-    })?;
-
-    if dest.exists() {
-        let _ = fs::remove_file(&dest);
+    let tmp = llama_cli_dir().with_file_name("llama-cli-download");
+    let _ = fs::remove_dir_all(&tmp);
+    let result = async {
+        let archive = tmp.join(name);
+        let unpacked = tmp.join("files");
+        fs::create_dir_all(&unpacked).map_err(|e| e.to_string())?;
+        crate::network::download_file(&client, url, &archive, Some(sha256), &|_, _| {}).await?;
+        extract_archive(&archive, &unpacked)?;
+        let cli = find_cli_in_tree(&unpacked)
+            .ok_or_else(|| format!("llama-cli не найден внутри {name}"))?;
+        // Программе нужны соседние библиотеки (ggml, llama), поэтому ставится вся папка.
+        let source = cli.parent().ok_or("неверный архив")?;
+        let dest = llama_cli_dir();
+        fs::remove_dir_all(&dest).map_err(|e| format!("llama-cli занят: {e}"))?;
+        fs::rename(source, &dest).map_err(|e| format!("Не удалось установить llama-cli: {e}"))?;
+        fs::write(dest.join("version.txt"), tag).map_err(|e| e.to_string())
     }
-    fs::copy(&cli, &dest).map_err(|e| format!("Не удалось установить llama-cli: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = fs::metadata(&dest) {
-            let mut perms = meta.permissions();
-            perms.set_mode(0o755);
-            let _ = fs::set_permissions(&dest, perms);
-        }
-    }
-
-    write_sidecar_version(&tag);
-    let _ = fs::remove_dir_all(&tmp_dir);
-
-    Ok(runtime_status())
+    .await;
+    let _ = fs::remove_dir_all(&tmp);
+    result
 }
 
 fn extract_archive(archive: &Path, dest: &Path) -> Result<(), String> {
@@ -319,20 +220,45 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
 }
 
 fn find_cli_in_tree(dir: &Path) -> Option<PathBuf> {
-    let target = cli_binary_name();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&d) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.file_name().and_then(|s| s.to_str()) == Some(target) {
-                return Some(path);
-            }
+        if let Some(p) = cli_binary_names().iter().map(|n| d.join(n)).find(|p| p.is_file()) {
+            return Some(p);
         }
+        stack.extend(
+            fs::read_dir(&d)
+                .ok()?
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir()),
+        );
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[test]
+    fn picks_self_contained_windows_archive() {
+        let names = [
+            "cudart-llama-bin-win-cuda-12.4-x64.zip",
+            "llama-b1-bin-win-cuda-12.4-x64.zip",
+            "llama-b1-bin-win-cpu-x64.zip",
+            "llama-b1-bin-win-vulkan-x64.zip",
+        ];
+        assert_eq!(pick_asset(&names, false), Some(names[2]));
+        assert_eq!(pick_asset(&names, true), Some(names[3]));
+        assert_eq!(pick_asset(&["nightly-tag.txt"], true), None);
+    }
+
+    #[tokio::test]
+    #[ignore = "скачивает llama.cpp (~30 МБ)"]
+    async fn live_install() {
+        let s = crate::settings::AppSettings::default();
+        ensure_llama_cli(true, &s).await.unwrap();
+        println!("{:?}", resolve_cli_binary().unwrap());
+    }
 }

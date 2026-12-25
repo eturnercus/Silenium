@@ -1,33 +1,13 @@
-.nf-toggle {
-  width: 44px; height: 24px; border-radius: 99px;
-  background: var(--bg-surface); border: 1px solid var(--border);
-  position: relative; transition: background 0.2s, border-color 0.2s;
-  flex-shrink: 0;
-}
-.nf-toggle.on {
-  background: var(--accent);
-  border-color: var(--accent);
-  box-shadow: 0 0 12px var(--accent-glow);
-}
-.nf-toggle-thumb {
-  position: absolute; top: 2px; left: 2px;
-  width: 18px; height: 18px; border-radius: 50%;
-  background: white; transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  box-shadow: 0 2px 4px rgba(0,0,0,0.3);
-}
-.nf-toggle.on .nf-toggle-thumb { transform: translateX(20px); }
-.nf-toggle:disabled { opacity: 0.4; cursor: not-allowed; }
+.nf-toggle { width: 2.9rem; height: 1.6rem; border-radius: 99px; background: var(--field); border: 1px solid var(--line-strong); position: relative; flex-shrink: 0; transition: background 0.15s; }
+.nf-toggle.on { background: var(--accent); border-color: var(--accent); }
+.nf-toggle-thumb { position: absolute; top: 50%; left: 0.2rem; width: 1.1rem; height: 1.1rem; margin-top: -0.55rem; border-radius: 50%; background: var(--text-2); transition: transform 0.15s; }
+.nf-toggle.on .nf-toggle-thumb { transform: translateX(1.25rem); background: var(--on-accent); }
+.nf-toggle:disabled { opacity: 0.4; }
 
-.nf-slider-wrap { display: flex; align-items: center; gap: 10px; min-width: 160px; }
+.nf-slider-wrap { display: flex; align-items: center; gap: 0.8rem; min-width: 15rem; }
 .nf-slider {
-  -webkit-appearance: none; appearance: none;
-  flex: 1; height: 6px; border-radius: 99px;
-  background: linear-gradient(90deg, var(--accent) var(--pct), var(--bg-surface) var(--pct));
-  border: none; outline: none;
+  -webkit-appearance: none; appearance: none; flex: 1; height: 6px; border-radius: 99px; border: none; padding: 0; cursor: pointer;
+  background: linear-gradient(90deg, var(--accent) calc(9px + (100% - 18px) * var(--fill)), var(--line-strong) 0);
 }
-.nf-slider::-webkit-slider-thumb {
-  -webkit-appearance: none; width: 16px; height: 16px;
-  border-radius: 50%; background: white; cursor: pointer;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.4);
-}
-.nf-slider-val { font-size: 12px; color: var(--accent-bright); min-width: 36px; text-align: right; }
+.nf-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%; background: var(--text); border: 3px solid var(--panel); box-shadow: 0 0 0 1px var(--line-strong); }
+.nf-slider-val { min-width: 4rem; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }

@@ -1,24 +1,24 @@
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
-use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
-use std::process::Command;
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+use crate::settings::DeviceSettings;
+
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceStatus {
     pub camera_available: bool,
     pub microphone_available: bool,
     pub screen_capture_available: bool,
-    pub virtual_display_active: bool,
-    pub virtual_display_resolution: String,
-    pub audio_input_device: String,
-    pub audio_output_device: String,
-    pub video_input_device: String,
     pub ocr_available: bool,
     pub stt_available: bool,
+    /// Камера и микрофон доступны программе напрямую (только Linux с ffmpeg).
+    /// На остальных системах их снимает само окно чата.
+    pub native_media: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptureResult {
     pub success: bool,
@@ -28,521 +28,324 @@ pub struct CaptureResult {
     pub text: Option<String>,
 }
 
-pub struct DeviceManager;
-
-impl DeviceManager {
-    pub fn get_status(settings: &crate::settings::DeviceSettings) -> DeviceStatus {
-        DeviceStatus {
-            camera_available: settings.camera_enabled,
-            microphone_available: settings.microphone_enabled,
-            screen_capture_available: settings.screen_capture_enabled && screen_capture_supported(),
-            virtual_display_active: settings.virtual_display_extend,
-            virtual_display_resolution: settings.virtual_display_resolution.clone(),
-            audio_input_device: settings.audio_input_device.clone(),
-            audio_output_device: settings.audio_output_device.clone(),
-            video_input_device: settings.video_input_device.clone(),
-            ocr_available: tesseract_available(),
-            stt_available: whisper_available(),
-        }
-    }
-
-    pub fn capture_screen(settings: &crate::settings::DeviceSettings) -> CaptureResult {
-        if !settings.screen_capture_enabled {
-            return CaptureResult {
-                success: false,
-                message: "Захват экрана отключён в настройках".into(),
-                data_base64: None,
-                mime_type: None,
-                text: None,
-            };
-        }
-
-        match capture_primary_monitor_png() {
-            Ok(png) => {
-                let b64 = B64.encode(&png);
-                let mut message = format!(
-                    "Снимок экрана: {} байт",
-                    png.len()
-                );
-                let mut text = None;
-                if settings.ocr_on_images {
-                    match ocr_png_bytes(&png) {
-                        Ok(ocr) if !ocr.trim().is_empty() => {
-                            text = Some(ocr.clone());
-                            message.push_str(&format!(" | OCR: {} симв.", ocr.chars().count()));
-                        }
-                        Ok(_) => message.push_str(" | OCR: текст не найден"),
-                        Err(e) => message.push_str(&format!(" | OCR: {e}")),
-                    }
-                }
-                CaptureResult {
-                    success: true,
-                    message,
-                    data_base64: Some(b64),
-                    mime_type: Some("image/png".into()),
-                    text,
-                }
-            }
-            Err(e) => CaptureResult {
-                success: false,
-                message: format!("Ошибка захвата экрана: {e}"),
-                data_base64: None,
-                mime_type: None,
-                text: None,
-            },
-        }
-    }
-
-    pub fn ocr_screen(settings: &crate::settings::DeviceSettings) -> CaptureResult {
-        if !settings.screen_capture_enabled {
-            return CaptureResult {
-                success: false,
-                message: "Захват экрана отключён".into(),
-                data_base64: None,
-                mime_type: None,
-                text: None,
-            };
-        }
-        let cap = Self::capture_screen(settings);
-        if !cap.success {
-            return cap;
-        }
-        if let Some(ref t) = cap.text {
-            if !t.trim().is_empty() {
-                return CaptureResult {
-                    success: true,
-                    message: format!("OCR: {} символов", t.chars().count()),
-                    data_base64: cap.data_base64,
-                    mime_type: cap.mime_type,
-                    text: cap.text,
-                };
-            }
-        }
-        if let Some(ref b64) = cap.data_base64 {
-            if let Ok(bytes) = B64.decode(b64) {
-                match ocr_png_bytes(&bytes) {
-                    Ok(ocr) => {
-                        return CaptureResult {
-                            success: true,
-                            message: format!("OCR: {} символов", ocr.chars().count()),
-                            data_base64: cap.data_base64,
-                            mime_type: cap.mime_type,
-                            text: Some(ocr),
-                        };
-                    }
-                    Err(e) => {
-                        return CaptureResult {
-                            success: false,
-                            message: e,
-                            data_base64: cap.data_base64,
-                            mime_type: cap.mime_type,
-                            text: None,
-                        };
-                    }
-                }
-            }
-        }
-        CaptureResult {
+impl CaptureResult {
+    fn error(message: impl Into<String>) -> Self {
+        Self {
             success: false,
-            message: "OCR не удался".into(),
-            data_base64: cap.data_base64,
-            mime_type: cap.mime_type,
+            message: message.into(),
+            data_base64: None,
+            mime_type: None,
             text: None,
         }
     }
 
-    pub fn capture_audio(settings: &crate::settings::DeviceSettings) -> CaptureResult {
-        if !settings.microphone_enabled {
-            return CaptureResult {
-                success: false,
-                message: "Микрофон отключён в настройках".into(),
-                data_base64: None,
-                mime_type: None,
-                text: None,
-            };
-        }
-
-        match record_audio_wav(3) {
-            Ok(wav) => {
-                let b64 = B64.encode(&wav);
-                let mut message = format!(
-                    "Аудио: {} байт WAV (~3 с), устройство '{}'",
-                    wav.len(),
-                    settings.audio_input_device
-                );
-                let mut text = None;
-                if settings.transcribe_audio {
-                    match transcribe_wav(&wav) {
-                        Ok(t) if !t.trim().is_empty() => {
-                            text = Some(t.clone());
-                            message.push_str(&format!(" | STT: {} симв.", t.chars().count()));
-                        }
-                        Ok(_) => message.push_str(" | STT: пустой результат"),
-                        Err(e) => message.push_str(&format!(" | STT: {e}")),
-                    }
-                }
-                CaptureResult {
-                    success: true,
-                    message,
-                    data_base64: Some(b64),
-                    mime_type: Some("audio/wav".into()),
-                    text,
-                }
-            }
-            Err(e) => CaptureResult {
-                success: false,
-                message: format!(
-                    "Запись аудио не удалась: {e}. Установите arecord (ALSA) или ffmpeg."
-                ),
-                data_base64: None,
-                mime_type: None,
-                text: None,
-            },
-        }
-    }
-
-    pub fn transcribe_audio(settings: &crate::settings::DeviceSettings) -> CaptureResult {
-        let cap = Self::capture_audio(settings);
-        if !cap.success {
-            return cap;
-        }
-        if cap.text.as_ref().is_some_and(|t| !t.trim().is_empty()) {
-            return cap;
-        }
-        if let Some(ref b64) = cap.data_base64 {
-            if let Ok(bytes) = B64.decode(b64) {
-                match transcribe_wav(&bytes) {
-                    Ok(t) => {
-                        return CaptureResult {
-                            success: true,
-                            message: format!("STT: {} символов", t.chars().count()),
-                            data_base64: cap.data_base64,
-                            mime_type: cap.mime_type,
-                            text: Some(t),
-                        };
-                    }
-                    Err(e) => {
-                        return CaptureResult {
-                            success: false,
-                            message: e,
-                            data_base64: cap.data_base64,
-                            mime_type: cap.mime_type,
-                            text: None,
-                        };
-                    }
-                }
-            }
-        }
-        CaptureResult {
-            success: false,
-            message: "STT не удался".into(),
-            data_base64: cap.data_base64,
-            mime_type: cap.mime_type,
-            text: None,
-        }
-    }
-
-    pub fn capture_camera(settings: &crate::settings::DeviceSettings) -> CaptureResult {
-        if !settings.camera_enabled {
-            return CaptureResult {
-                success: false,
-                message: "Камера отключена в настройках".into(),
-                data_base64: None,
-                mime_type: None,
-                text: None,
-            };
-        }
-        match capture_camera_frame() {
-            Ok((bytes, mime)) => CaptureResult {
-                success: true,
-                message: format!(
-                    "Кадр камеры '{}' @ {}fps — {} байт",
-                    settings.video_input_device,
-                    settings.frame_rate,
-                    bytes.len()
-                ),
-                data_base64: Some(B64.encode(&bytes)),
-                mime_type: Some(mime),
-                text: None,
-            },
-            Err(e) => CaptureResult {
-                success: false,
-                message: format!(
-                    "Камера: {e}. Попробуйте ffmpeg -f v4l2 (Linux) или включите устройство."
-                ),
-                data_base64: None,
-                mime_type: None,
-                text: None,
-            },
+    fn media(message: String, data: &[u8], mime: &str, text: Option<String>) -> Self {
+        Self {
+            success: true,
+            message,
+            data_base64: Some(B64.encode(data)),
+            mime_type: Some(mime.into()),
+            text,
         }
     }
 }
+
+pub fn get_status(s: &DeviceSettings) -> DeviceStatus {
+    DeviceStatus {
+        camera_available: s.camera_enabled,
+        microphone_available: s.microphone_enabled,
+        screen_capture_available: s.screen_capture_enabled && screen_capture_supported(),
+        ocr_available: in_path("tesseract"),
+        stt_available: whisper_program().is_some(),
+        native_media: cfg!(target_os = "linux") && in_path("ffmpeg"),
+    }
+}
+
+pub fn capture_screen(s: &DeviceSettings, force_ocr: bool) -> CaptureResult {
+    if !s.screen_capture_enabled {
+        return CaptureResult::error("Захват экрана отключён: Настройки → Права");
+    }
+    let png = match capture_png() {
+        Ok(png) => png,
+        Err(e) => return CaptureResult::error(format!("Ошибка захвата экрана: {e}")),
+    };
+    let mut message = format!("Снимок экрана: {} КБ", png.len() / 1024);
+    let mut text = None;
+    if s.ocr_on_images || force_ocr {
+        match ocr_image(&png) {
+            Ok(t) if t.is_empty() => message.push_str(" | текст не найден"),
+            Ok(t) => {
+                message.push_str(&format!(" | распознано символов: {}", t.chars().count()));
+                text = Some(t);
+            }
+            Err(e) => message.push_str(&format!(" | {e}")),
+        }
+    }
+    CaptureResult::media(message, &png, "image/png", text)
+}
+
+pub fn capture_audio(s: &DeviceSettings, force_text: bool) -> CaptureResult {
+    if !s.microphone_enabled {
+        return CaptureResult::error("Микрофон отключён: Настройки → Права");
+    }
+    let wav = match record_wav(3) {
+        Ok(wav) => wav,
+        Err(e) => return CaptureResult::error(e),
+    };
+    let mut message = format!("Записано 3 с звука, {} КБ", wav.len() / 1024);
+    let mut text = None;
+    if s.transcribe_audio || force_text {
+        match transcribe(&wav, "audio.wav") {
+            Ok(t) => text = Some(t).filter(|t| !t.is_empty()),
+            Err(e) => message.push_str(&format!(" | {e}")),
+        }
+    }
+    CaptureResult::media(message, &wav, "audio/wav", text)
+}
+
+pub fn capture_camera(s: &DeviceSettings) -> CaptureResult {
+    if !s.camera_enabled {
+        return CaptureResult::error("Камера отключена: Настройки → Права");
+    }
+    match camera_jpeg() {
+        Ok(jpg) => CaptureResult::media(
+            format!("Кадр камеры: {} КБ", jpg.len() / 1024),
+            &jpg,
+            "image/jpeg",
+            None,
+        ),
+        Err(e) => CaptureResult::error(e),
+    }
+}
+
+/// Временный файл с непредсказуемым именем; удаляется сам.
+struct Temp(PathBuf);
+
+impl Temp {
+    fn new(ext: &str) -> Self {
+        Self(std::env::temp_dir().join(format!("silenium-{}.{ext}", uuid::Uuid::new_v4())))
+    }
+
+    fn with(ext: &str, data: &[u8]) -> Result<Self, String> {
+        let t = Self::new(ext);
+        std::fs::write(&t.0, data).map_err(|e| format!("временный файл: {e}"))?;
+        Ok(t)
+    }
+
+    fn read(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0)
+            .ok()
+            .filter(|d| d.len() > 64)
+            .ok_or_else(|| "программа не создала файл".into())
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// Запускает программу и возвращает её вывод; при ошибке — последнюю строку сообщения.
+fn run(cmd: &mut Command) -> Result<String, String> {
+    let name = cmd.get_program().to_string_lossy().into_owned();
+    let out = cmd.output().map_err(|e| format!("{name}: {e}"))?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    let line = err.lines().rev().find(|l| !l.trim().is_empty());
+    Err(format!("{name}: {}", line.unwrap_or("ошибка без описания").trim()))
+}
+
+fn in_path(program: &str) -> bool {
+    find_in_path(program).is_some()
+}
+
+fn find_in_path(program: &str) -> Option<PathBuf> {
+    let file = format!("{program}{}", std::env::consts::EXE_SUFFIX);
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|d| d.join(&file))
+        .find(|p| p.is_file())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+const SCREEN_TOOLS: [&str; 4] = ["grim", "scrot", "gnome-screenshot", "import"];
 
 fn screen_capture_supported() -> bool {
-    command_available("grim")
-        || command_available("scrot")
-        || command_available("gnome-screenshot")
-        || command_available("import")
-        || command_available("ffmpeg")
+    #[cfg(any(windows, target_os = "macos"))]
+    return true;
+    #[cfg(not(any(windows, target_os = "macos")))]
+    return SCREEN_TOOLS.iter().any(|t| in_path(t));
 }
 
-fn command_available(cmd: &str) -> bool {
-    Command::new(cmd)
-        .arg("--version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-        || Command::new(cmd)
-            .arg("-version")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+#[cfg(windows)]
+fn capture_png() -> Result<Vec<u8>, String> {
+    // Путь передаётся через переменную окружения, поэтому кавычки в нём не страшны.
+    const SCRIPT: &str = "$ErrorActionPreference='Stop';\
+        Add-Type -AssemblyName System.Windows.Forms,System.Drawing;\
+        Add-Type -Name D -Namespace S -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();';\
+        [void][S.D]::SetProcessDPIAware();\
+        $r=[System.Windows.Forms.SystemInformation]::VirtualScreen;\
+        $b=New-Object System.Drawing.Bitmap $r.Width,$r.Height;\
+        $g=[System.Drawing.Graphics]::FromImage($b);\
+        $g.CopyFromScreen($r.Location,[System.Drawing.Point]::Empty,$r.Size);\
+        $b.Save($env:SILENIUM_SHOT,[System.Drawing.Imaging.ImageFormat]::Png)";
+    let file = Temp::new("png");
+    run(command("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+        .env("SILENIUM_SHOT", &file.0))?;
+    file.read()
 }
 
-fn capture_primary_monitor_png() -> Result<Vec<u8>, String> {
-    let path = temp_path("screen.png");
-    let path_s = path.to_str().unwrap_or("/tmp/silenium-screen.png");
+#[cfg(target_os = "macos")]
+fn capture_png() -> Result<Vec<u8>, String> {
+    let file = Temp::new("png");
+    run(command("screencapture").arg("-x").arg(&file.0))?;
+    file.read()
+}
 
-    let attempts: &[(&str, Vec<&str>)] = &[
-        ("grim", vec![path_s]),
-        ("scrot", vec![path_s]),
-        ("gnome-screenshot", vec!["-f", path_s]),
-        ("import", vec!["-window", "root", path_s]),
-        (
-            "ffmpeg",
-            vec![
-                "-y",
-                "-f",
-                "x11grab",
-                "-video_size",
-                "1920x1080",
-                "-i",
-                ":0.0",
-                "-frames:v",
-                "1",
-                path_s,
-            ],
-        ),
-    ];
-
-    for (cmd, args) in attempts {
-        if !command_available(cmd) && *cmd != "ffmpeg" {
-            continue;
-        }
-        let ok = Command::new(cmd)
-            .args(args)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if ok {
-            if let Ok(data) = std::fs::read(&path) {
-                let _ = std::fs::remove_file(&path);
-                if data.len() > 64 {
-                    return Ok(data);
-                }
-            }
+#[cfg(not(any(windows, target_os = "macos")))]
+fn capture_png() -> Result<Vec<u8>, String> {
+    let mut last = "нужна одна из программ: grim, scrot, gnome-screenshot, import".to_string();
+    for tool in SCREEN_TOOLS.iter().filter(|t| in_path(t)) {
+        let file = Temp::new("png");
+        let mut cmd = command(tool);
+        match *tool {
+            "gnome-screenshot" => cmd.arg("-f"),
+            "import" => cmd.args(["-window", "root"]),
+            _ => &mut cmd,
+        };
+        match run(cmd.arg(&file.0)).and_then(|_| file.read()) {
+            Ok(png) => return Ok(png),
+            Err(e) => last = e,
         }
     }
-
-    Err(
-        "Нет утилиты захвата (grim, scrot, gnome-screenshot, import или ffmpeg x11grab)".into(),
-    )
+    Err(last)
 }
 
-fn temp_path(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("silenium-{name}"))
-}
-
-fn tesseract_available() -> bool {
-    Command::new("tesseract")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
-fn whisper_available() -> bool {
-    ["whisper", "whisper-cli", "main"]
-        .iter()
-        .any(|cmd| {
-            Command::new(cmd)
-                .arg("--help")
-                .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false)
-        })
-}
-
-fn ocr_png_bytes(png: &[u8]) -> Result<String, String> {
-    if !tesseract_available() {
-        return Err("tesseract не найден в PATH (sudo apt install tesseract-ocr tesseract-ocr-rus)".into());
+pub fn ocr_image(image: &[u8]) -> Result<String, String> {
+    if !in_path("tesseract") {
+        return Err("для распознавания текста установите Tesseract OCR".into());
     }
-    let path = temp_path("ocr.png");
-    std::fs::write(&path, png).map_err(|e| e.to_string())?;
-    let out = Command::new("tesseract")
-        .arg(&path)
-        .arg("stdout")
-        .arg("-l")
-        .arg("eng+rus")
-        .output()
-        .map_err(|e| format!("tesseract: {e}"))?;
-    let _ = std::fs::remove_file(&path);
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("tesseract ошибка: {err}"));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    let file = Temp::with("img", image)?;
+    let ocr = |langs: &str| {
+        run(command("tesseract").arg(&file.0).args(["stdout", "-l", langs]))
+    };
+    // Русский пакет ставится отдельно; без него работает английский.
+    ocr("rus+eng").or_else(|_| ocr("eng"))
 }
 
-fn record_audio_wav(seconds: u32) -> Result<Vec<u8>, String> {
-    let path = temp_path("cap.wav");
-    let _ = std::fs::remove_file(&path);
-
-    if Command::new("arecord")
-        .args([
-            "-q",
-            "-d",
-            &seconds.to_string(),
-            "-f",
-            "cd",
-            "-t",
-            "wav",
-            path.to_str().unwrap_or("/tmp/silenium-cap.wav"),
-        ])
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-    {
-        let data = std::fs::read(&path).map_err(|e| e.to_string())?;
-        let _ = std::fs::remove_file(&path);
-        if data.len() > 44 {
-            return Ok(data);
-        }
-    }
-
-    if Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-f",
-            "alsa",
-            "-i",
-            "default",
-            "-t",
-            &seconds.to_string(),
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            path.to_str().unwrap_or("/tmp/silenium-cap.wav"),
-        ])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-    {
-        let data = std::fs::read(&path).map_err(|e| e.to_string())?;
-        let _ = std::fs::remove_file(&path);
-        if data.len() > 44 {
-            return Ok(data);
-        }
-    }
-
-    Err("arecord/ffmpeg недоступны или нет входного устройства".into())
+fn whisper_program() -> Option<&'static str> {
+    ["whisper", "whisper-cli"].into_iter().find(|p| in_path(p))
 }
 
-fn transcribe_wav(wav: &[u8]) -> Result<String, String> {
-    let path = temp_path("stt.wav");
-    std::fs::write(&path, wav).map_err(|e| e.to_string())?;
-    let out_txt = temp_path("stt.txt");
+/// Модель whisper.cpp: переменная `WHISPER_MODEL` или `whisper.bin` в папке моделей.
+fn whisper_cpp_model() -> Result<PathBuf, String> {
+    let path = std::env::var_os("WHISPER_MODEL")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::inference::models_directory().join("whisper.bin"));
+    if path.is_file() {
+        Ok(path)
+    } else {
+        Err(format!("whisper-cli: положите модель в {}", path.display()))
+    }
+}
 
-    for (cmd, args) in [
-        (
-            "whisper",
-            vec![
-                path.to_str().unwrap_or(""),
-                "-m",
-                "tiny",
-                "-l",
-                "ru",
-                "-otxt",
-                "-of",
-                out_txt.with_extension("").to_str().unwrap_or("/tmp/silenium-stt"),
-            ],
-        ),
-        (
-            "whisper-cli",
-            vec![
-                "-m",
-                "models/ggml-tiny.bin",
-                "-f",
-                path.to_str().unwrap_or(""),
-                "-l",
-                "ru",
-                "-otxt",
-            ],
-        ),
-    ] {
-        if Command::new(cmd)
-            .args(&args)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-        {
-            let txt_path = if out_txt.exists() {
-                out_txt.clone()
-            } else {
-                path.with_extension("txt")
-            };
-            if txt_path.exists() {
-                let text = std::fs::read_to_string(&txt_path).unwrap_or_default();
-                let _ = std::fs::remove_file(&txt_path);
-                let _ = std::fs::remove_file(&path);
-                if !text.trim().is_empty() {
-                    return Ok(text.trim().to_string());
-                }
-            }
-        }
+pub fn transcribe(audio: &[u8], name: &str) -> Result<String, String> {
+    let program = whisper_program().ok_or("для расшифровки речи установите whisper")?;
+    let ext = Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or("wav");
+    let source = Temp::with(ext, audio)?;
+    let text = Temp(source.0.with_extension("txt"));
+    if program == "whisper" {
+        run(command("whisper")
+            .arg(&source.0)
+            .args(["--model", "base", "--output_format", "txt", "--output_dir"])
+            .arg(std::env::temp_dir()))?;
+    } else {
+        let model = whisper_cpp_model()?;
+        // whisper.cpp надёжно читает только WAV 16 кГц.
+        let wav = Temp::new("wav");
+        run(command("ffmpeg")
+            .args(["-y", "-i"])
+            .arg(&source.0)
+            .args(["-ac", "1", "-ar", "16000"])
+            .arg(&wav.0))?;
+        run(command("whisper-cli")
+            .arg("-m")
+            .arg(model)
+            .arg("-f")
+            .arg(&wav.0)
+            .args(["-l", "auto", "-otxt", "-of"])
+            .arg(source.0.with_extension("")))?;
+    }
+    std::fs::read_to_string(&text.0)
+        .map(|t| t.trim().to_string())
+        .map_err(|e| format!("{program}: нет результата ({e})"))
+}
+
+#[cfg(target_os = "linux")]
+fn record_wav(seconds: u32) -> Result<Vec<u8>, String> {
+    let file = Temp::new("wav");
+    let secs = seconds.to_string();
+    run(command("ffmpeg")
+        .args(["-y", "-f", "alsa", "-i", "default", "-t", &secs, "-ac", "1", "-ar", "16000"])
+        .arg(&file.0))
+    .or_else(|_| run(command("arecord").args(["-q", "-d", &secs, "-f", "cd"]).arg(&file.0)))?;
+    file.read()
+}
+
+#[cfg(target_os = "linux")]
+fn camera_jpeg() -> Result<Vec<u8>, String> {
+    let file = Temp::new("jpg");
+    run(command("ffmpeg")
+        .args(["-y", "-f", "v4l2", "-i", "/dev/video0", "-frames:v", "1", "-q:v", "2"])
+        .arg(&file.0))?;
+    file.read()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn record_wav(_seconds: u32) -> Result<Vec<u8>, String> {
+    Err("На этой системе голос записывает кнопка 🎤 в чате".into())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn camera_jpeg() -> Result<Vec<u8>, String> {
+    Err("На этой системе снимок делает кнопка 📷 в чате".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabled_devices_are_not_touched() {
+        let s = DeviceSettings::default();
+        assert!(!capture_screen(&s, true).success);
+        assert!(!capture_audio(&s, true).success);
+        assert!(!capture_camera(&s).success);
     }
 
-    let _ = std::fs::remove_file(&path);
-    Err("whisper/whisper-cli не найден или модель недоступна".into())
-}
-
-fn capture_camera_frame() -> Result<(Vec<u8>, String), String> {
-    let path = temp_path("cam.jpg");
-    if Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-f",
-            "v4l2",
-            "-i",
-            "/dev/video0",
-            "-frames:v",
-            "1",
-            "-q:v",
-            "2",
-            path.to_str().unwrap_or("/tmp/silenium-cam.jpg"),
-        ])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-    {
-        let data = std::fs::read(&path).map_err(|e| e.to_string())?;
-        let _ = std::fs::remove_file(&path);
-        if !data.is_empty() {
-            return Ok((data, "image/jpeg".into()));
-        }
+    #[test]
+    #[ignore = "снимает экран"]
+    fn live_screenshot() {
+        let png = capture_png().unwrap();
+        assert!(png.starts_with(b"\x89PNG"));
     }
-    Err("ffmpeg v4l2 /dev/video0 недоступен".into())
 }

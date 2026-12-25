@@ -1,8 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../store/appStore";
 import { AgentGroup, AgentMember } from "../../api/tauri";
-import { Tooltip } from "../ui/Tooltip";
 import { EmptyState } from "../ui/EmptyState";
 import {
   AGENT_ROLES, AGENT_TOOLS, ORCHESTRATION_STRATEGIES,
@@ -12,8 +11,13 @@ import { OrchestrationMonitor } from "./OrchestrationMonitor";
 import { AgentSystemsGuide } from "./AgentSystemsGuide";
 import { ModelSelect } from "../models/ModelSelect";
 import { useModels } from "../../hooks/useModels";
+import { SkillPicker } from "../skills/SkillPicker";
+import { Icon } from "../ui/Icon";
+import { ModeDiagram } from "./ModeDiagram";
+import { createDefaultAgentGroup } from "../../constants/defaultAgentGroup";
 import { applyRoleDefaults, roleDefaultPrompt } from "../../constants/rolePrompts";
 import { api } from "../../api/tauri";
+import { confirmDialog, errorDialog } from "../../utils/dialogs";
 
 function cloneMember(member: AgentMember, nameSuffix?: string): AgentMember {
   return {
@@ -22,9 +26,10 @@ function cloneMember(member: AgentMember, nameSuffix?: string): AgentMember {
     name: nameSuffix ? `${member.name} ${nameSuffix}` : member.name,
     permissions: { ...member.permissions },
     resources: member.resources
-      ? { ...member.resources, cpuCores: [...member.resources.cpuCores] }
+      ? { ...member.resources }
       : member.resources,
     tools: [...(member.tools || [])],
+    skills: [...(member.skills || [])],
   };
 }
 
@@ -44,46 +49,60 @@ function newMember(lang: "ru" | "en"): AgentMember {
     role: "worker",
     modelId: "default",
     permissions: {
-      internet: false, camera: false, microphone: false, screen: false,
-      stm: true, ltm: true, canDelegate: false, files: false, tools: true,
-      veto: false, sharedMemory: true,
+      internet: false, screen: false, stm: true, ltm: true,
+      canDelegate: false, files: false, tools: true, veto: false,
     },
     resources: {
-      ramLimitMb: 2048, cpuCores: [0, 1], maxTokens: 2048,
+      ramLimitMb: 8192, maxTokens: 1536,
       temperature: 0.7, executionOrder: 0,
     },
     tools: ["memory_query", "calculator"],
+    skills: [],
     trigger: "always",
     triggerKeyword: "",
     systemPrompt: roleDefaultPrompt("worker", lang),
     systemPromptCustomized: false,
-  } as AgentMember & { systemPromptCustomized?: boolean };
+  };
 }
 
 export function AgentStudio() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language === "ru" ? "ru" : "en";
   const { settings, setSettings, selectedGroupId, setSelectedGroupId, pushMonitorEvent } = useAppStore();
-  const { models } = useModels();
-  const modelLabel = (id: string) => models.find((m) => m.id === id)?.name ?? id;
   const [tab, setTab] = useState<"groups" | "editor" | "monitor">("groups");
+  const [saveError, setSaveError] = useState("");
   const [runPrompt, setRunPrompt] = useState("");
+  const [result, setResult] = useState<{ text: string; failed: boolean } | null>(null);
   const [running, setRunning] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [focusMemberId, setFocusMemberId] = useState<string | null>(null);
 
-  const groups = (settings?.agentGroups || []) as (AgentGroup & {
-    conflictMode?: string; timeoutSec?: number; feedbackLoops?: boolean;
-    taskDecomposition?: boolean; trigger?: string;
-  })[];
+  const groups = (settings?.agentGroups || []);
 
   const selected = groups.find((g) => g.id === selectedGroupId) || groups[0];
 
-  const saveGroups = async (next: AgentGroup[]) => {
-    if (!settings) return;
-    const updated = { ...settings, agentGroups: next };
-    await api.updateSettings(updated as never);
-    setSettings(updated);
+  // Окно обновляется сразу, на диск правки уходят, когда ввод прервался.
+  const saveTimer = useRef<ReturnType<typeof setTimeout>>();
+  const flush = async () => {
+    if (saveTimer.current === undefined) return;
+    clearTimeout(saveTimer.current);
+    saveTimer.current = undefined;
+    const current = useAppStore.getState().settings;
+    try {
+      if (current) await api.updateSettings(current);
+      setSaveError("");
+    } catch (e) {
+      setSaveError(String(e));
+    }
+  };
+  useEffect(() => () => void flush(), []);
+
+  const saveGroups = (next: AgentGroup[]) => {
+    const current = useAppStore.getState().settings;
+    if (!current) return;
+    setSettings({ ...current, agentGroups: next });
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => void flush(), 600);
   };
 
   const addGroup = () => {
@@ -93,15 +112,13 @@ export function AgentStudio() {
       enabled: true,
       orchestrationMode: "sequential",
       members: [newMember(lang), newMember(lang)],
-      sharedMemory: true,
-      maxRounds: 5,
-      parallelExecution: false,
+      maxRounds: 3,
       consensusThreshold: 0.7,
       conflictMode: "consensus",
-      timeoutSec: 120,
-      feedbackLoops: true,
-      taskDecomposition: true,
-    } as AgentGroup;
+      timeoutSec: 600,
+      feedbackLoops: false,
+      taskDecomposition: false,
+    };
     saveGroups([...groups, g]);
     setSelectedGroupId(g.id);
     setTab("editor");
@@ -121,8 +138,8 @@ export function AgentStudio() {
     });
   };
 
-  const deleteGroup = (groupId: string) => {
-    if (!confirm(t("agents.deleteGroupConfirm"))) return;
+  const deleteGroup = async (groupId: string) => {
+    if (!(await confirmDialog(t("agents.deleteGroupConfirm")))) return;
     const next = groups.filter((g) => g.id !== groupId);
     saveGroups(next);
     if (selectedGroupId === groupId) {
@@ -152,205 +169,142 @@ export function AgentStudio() {
     try {
       const raw = await navigator.clipboard.readText();
       const parsed = JSON.parse(raw) as AgentGroup;
-      if (!parsed.members || !Array.isArray(parsed.members)) throw new Error("invalid");
-      const imported = cloneGroup({ ...parsed, name: parsed.name || t("agents.newGroup") }, t);
+      if (!Array.isArray(parsed.members)) throw new Error("invalid");
+      // В чужом JSON могут отсутствовать поля: недостающее берём из новой команды.
+      const members = parsed.members.map((m) => {
+        const base = newMember(lang);
+        return {
+          ...base,
+          ...m,
+          permissions: { ...base.permissions, ...m.permissions },
+          resources: { ...base.resources, ...m.resources },
+        };
+      });
+      const imported = cloneGroup(
+        { ...createDefaultAgentGroup(lang), ...parsed, members, name: parsed.name || t("agents.newGroup") },
+        t
+      );
       saveGroups([...groups, imported]);
       setSelectedGroupId(imported.id);
       setTab("editor");
     } catch {
-      alert(t("agents.pasteGroupError"));
+      void errorDialog(t("agents.pasteGroupError"));
     }
   };
 
   const runTeam = async () => {
-    if (!selected || !runPrompt) return;
+    if (!selected || !runPrompt.trim()) return;
     setRunning(true);
-    pushMonitorEvent({
-      id: `e-${Date.now()}`, timestamp: new Date().toISOString(),
-      type: "start", message: `${t("agents.runTeam")}: ${selected.name}`, status: "running",
-    });
+    setResult(null);
     setTab("monitor");
     try {
-      const result = await api.runAgentTeam(selected.id, runPrompt);
-      result.rounds.forEach((r) => {
-        r.messages.forEach((m) => {
-          pushMonitorEvent({
-            id: `e-${Date.now()}-${m.agentName}`,
-            timestamp: new Date().toISOString(),
-            type: "agent", agentName: m.agentName,
-            message: `${m.content.slice(0, 160)}${m.toolsUsed?.length ? ` [${m.toolsUsed.join(", ")}]` : ""}`,
-            status: "ok",
-          });
-        });
-      });
-      pushMonitorEvent({
-        id: `e-done-${Date.now()}`, timestamp: new Date().toISOString(),
-        type: "done", message: result.status, status: "ok",
-      });
+      await flush();
+      const task = await api.runAgentTeam({ groupId: selected.id, prompt: runPrompt });
+      setResult({ text: task.finalResponse || t(`chat.taskStatus.${task.status}`), failed: task.status !== "completed" });
     } catch (e) {
-      pushMonitorEvent({
-        id: `e-err-${Date.now()}`, timestamp: new Date().toISOString(),
-        type: "error", message: String(e), status: "error",
-      });
+      setResult({ text: String(e), failed: true });
     }
     setRunning(false);
   };
 
+  const wantsWeb = selected?.members.some((m) => m.permissions.internet && m.tools?.includes("web_search"));
+  const openEditor = (id: string) => {
+    setSelectedGroupId(id);
+    setTab("editor");
+  };
+
   return (
-    <div className="agent-studio" style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+    <div className="agent-studio">
       <div className="agent-studio-toolbar">
         <div className="m3-tabs">
-          <button type="button" className={`m3-tab ${tab === "groups" ? "active" : ""}`} onClick={() => setTab("groups")}>{t("agents.tabs.groups")}</button>
-          <button type="button" className={`m3-tab ${tab === "editor" ? "active" : ""}`} onClick={() => setTab("editor")}>{t("agents.tabs.editor")}</button>
-          <button type="button" className={`m3-tab ${tab === "monitor" ? "active" : ""}`} onClick={() => setTab("monitor")}>{t("agents.tabs.monitor")}</button>
+          {(["groups", "editor", "monitor"] as const).map((id) => (
+            <button key={id} type="button" className={`m3-tab ${tab === id ? "active" : ""}`} onClick={() => setTab(id)}>{t(`agents.tabs.${id}`)}</button>
+          ))}
         </div>
-        <button
-          type="button"
-          className={`m3-tonal-btn agent-help-btn${guideOpen ? " active" : ""}`}
-          onClick={() => setGuideOpen((v) => !v)}
-        >
-          ? {t("agents.guide.title")}
+        <button type="button" className={`m3-outlined-btn${guideOpen ? " active" : ""}`} aria-expanded={guideOpen} onClick={() => setGuideOpen((v) => !v)}>
+          <Icon name="help" />{t("agents.guide.title")}
         </button>
       </div>
 
-      <div className="scroll" style={{ flex: 1, padding: 16 }}>
+      <div className="page">
+        {saveError && <p className="field-error" role="alert">{saveError}</p>}
         {guideOpen && (
           <AgentSystemsGuide
             open={guideOpen}
             onOpenChange={setGuideOpen}
             selectedMember={selected?.members.find((m) => m.id === focusMemberId)}
             onApplyRole={(roleId) => {
-              if (!selected || !focusMemberId) return;
-              const m = selected.members.find((x) => x.id === focusMemberId);
-              if (!m) return;
-              updateMember(focusMemberId, {
-                ...applyRoleDefaults(m as AgentMember & { systemPromptCustomized?: boolean }, roleId, lang),
-                systemPromptCustomized: false,
-              });
+              const m = selected?.members.find((x) => x.id === focusMemberId);
+              if (m) updateMember(m.id, { ...applyRoleDefaults(m, roleId, lang), systemPromptCustomized: false });
             }}
           />
         )}
 
         {tab === "groups" && (
-          <div>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 16, gap: 12, flexWrap: "wrap" }}>
-              <div>
-                <h3 style={{ fontSize: 16, marginBottom: 4 }}>{t("agents.title")}</h3>
-                <p style={{ fontSize: 13, color: "var(--m3-on-surface-variant)" }}>{t("agents.subtitle")}</p>
-              </div>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <>
+            <div className="page-head">
+              <p className="page-intro-desc">{t("agents.subtitle")}</p>
+              <div className="row">
                 <button type="button" className="m3-outlined-btn" onClick={pasteGroupJson}>{t("agents.pasteGroup")}</button>
-                <button type="button" className="m3-filled-btn" onClick={addGroup}>+ {t("agents.addGroup")}</button>
+                <button type="button" className="m3-filled-btn" onClick={addGroup}><Icon name="plus" />{t("agents.addGroup")}</button>
               </div>
             </div>
+            {groups.length === 0 && (
+              <EmptyState icon="agents" title={t("agents.emptyTitle")} description={t("agents.emptyDesc")} />
+            )}
             <div className="agent-grid">
-              {groups.length === 0 && (
-                <EmptyState
-                  icon="🤝"
-                  title={t("agents.emptyTitle")}
-                  description={t("agents.emptyDesc")}
-                  action={
-                    <button type="button" className="m3-filled-btn" onClick={addGroup}>
-                      + {t("agents.addGroup")}
-                    </button>
-                  }
-                />
-              )}
               {groups.map((g) => (
-                <div key={g.id} className="m3-card agent-member-card agent-group-card">
+                <div key={g.id} className="m3-card agent-group-card">
                   <div
                     className="agent-group-card-body"
-                    onClick={() => { setSelectedGroupId(g.id); setTab("editor"); }}
-                    onKeyDown={(e) => e.key === "Enter" && (setSelectedGroupId(g.id), setTab("editor"))}
+                    onClick={() => openEditor(g.id)}
+                    onKeyDown={(e) => e.key === "Enter" && openEditor(g.id)}
                     role="button"
                     tabIndex={0}
                   >
-                  <h4>{g.name}</h4>
-                  <p style={{ fontSize: 12, color: "var(--m3-outline)", marginBottom: 8 }}>
-                    {ORCHESTRATION_STRATEGIES.find((s) => s.id === g.orchestrationMode)?.[lang]} · {g.members.length} {t("agents.members")}
-                  </p>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                    {g.members.slice(0, 4).map((m) => (
-                      <span key={m.id} className="m3-chip" title={modelLabel(m.modelId)}>
-                        {AGENT_ROLES.find((r) => r.id === m.role)?.[lang] || m.role} · {modelLabel(m.modelId).slice(0, 14)}
-                      </span>
-                    ))}
+                    <ModeDiagram mode={g.orchestrationMode} />
+                    <h3>{g.name}</h3>
+                    <p>{ORCHESTRATION_STRATEGIES.find((s) => s.id === g.orchestrationMode)?.[lang]}</p>
+                    <p className="roles">{g.members.map((m) => m.name).join(", ")}</p>
                   </div>
-                  </div>
-                  <div className="agent-group-card-actions" onClick={(e) => e.stopPropagation()}>
-                    <Tooltip text={t("agents.copyGroupTip")}>
-                      <button type="button" className="m3-tonal-btn sm" onClick={() => copyGroupJson(g)}>📋</button>
-                    </Tooltip>
-                    <Tooltip text={t("agents.duplicateGroupTip")}>
-                      <button type="button" className="m3-tonal-btn sm" onClick={() => duplicateGroup(g)}>⧉</button>
-                    </Tooltip>
-                    <Tooltip text={t("agents.deleteGroupTip")}>
-                      <button type="button" className="m3-tonal-btn sm danger" onClick={() => deleteGroup(g.id)}>✕</button>
-                    </Tooltip>
+                  <div className="agent-group-card-actions">
+                    <button type="button" className="icon-btn" title={t("agents.copyGroupTip")} aria-label={t("agents.copyGroupTip")} onClick={() => copyGroupJson(g)}><Icon name="copy" /></button>
+                    <button type="button" className="icon-btn" title={t("agents.duplicateGroupTip")} aria-label={t("agents.duplicateGroupTip")} onClick={() => duplicateGroup(g)}><Icon name="duplicate" /></button>
+                    <button type="button" className="icon-btn danger" title={t("agents.deleteGroupTip")} aria-label={t("agents.deleteGroupTip")} onClick={() => deleteGroup(g.id)}><Icon name="trash" /></button>
                   </div>
                 </div>
               ))}
             </div>
-          </div>
+          </>
         )}
 
+        {tab === "editor" && !selected && (
+          <EmptyState icon="agents" title={t("agents.emptyTitle")} description={t("agents.emptyDesc")} />
+        )}
         {tab === "editor" && selected && (
-          <div style={{ maxWidth: 900 }}>
-            <div className="agent-editor-toolbar">
-              <button type="button" className="m3-outlined-btn" onClick={() => copyGroupJson(selected)}>{t("agents.copyGroup")}</button>
-              <button type="button" className="m3-outlined-btn" onClick={() => duplicateGroup(selected)}>{t("agents.duplicateGroup")}</button>
-              <button type="button" className="m3-outlined-btn danger" onClick={() => deleteGroup(selected.id)}>{t("agents.deleteGroup")}</button>
-            </div>
+          <>
             <div className="form-row">
-              <label className="form-label">{t("agents.groupName")}</label>
-              <input className="m3-input" value={selected.name} onChange={(e) => updateGroup({ name: e.target.value })} />
-            </div>
-
-            <h4 style={{ margin: "20px 0 12px", fontSize: 14 }}>{t("agents.groupSettings")}</h4>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-              <div className="form-row">
-                <Tooltip text={t("agents.tip.orchestration")}>
-                  <label className="form-label">{t("agents.orchestration")} ⓘ</label>
-                </Tooltip>
-                <select className="m3-input" value={selected.orchestrationMode} onChange={(e) => updateGroup({ orchestrationMode: e.target.value })}>
-                  {ORCHESTRATION_STRATEGIES.map((s) => <option key={s.id} value={s.id}>{s[lang]}</option>)}
-                </select>
-              </div>
-              <div className="form-row">
-                <Tooltip text={t("agents.tip.conflict")}>
-                  <label className="form-label">{t("agents.conflictMode")} ⓘ</label>
-                </Tooltip>
-                <select className="m3-input" value={(selected as { conflictMode?: string }).conflictMode || "consensus"} onChange={(e) => updateGroup({ conflictMode: e.target.value } as Partial<AgentGroup>)}>
-                  {CONFLICT_MODES.map((c) => <option key={c.id} value={c.id}>{c[lang]}</option>)}
-                </select>
-              </div>
-              <div className="form-row">
-                <label className="form-label">{t("agents.maxRounds")}</label>
-                <input type="number" className="m3-input" value={selected.maxRounds} onChange={(e) => updateGroup({ maxRounds: Number(e.target.value) })} />
-              </div>
-              <div className="form-row">
-                <label className="form-label">{t("agents.timeout")}</label>
-                <input type="number" className="m3-input" value={(selected as { timeoutSec?: number }).timeoutSec ?? 120} onChange={(e) => updateGroup({ timeoutSec: Number(e.target.value) } as Partial<AgentGroup>)} />
-              </div>
-              <div className="form-row">
-                <label className="form-label">{t("agents.consensus")}</label>
-                <input type="number" step={0.05} className="m3-input" value={selected.consensusThreshold ?? 0.7} onChange={(e) => updateGroup({ consensusThreshold: Number(e.target.value) })} />
-              </div>
-              <div className="form-row" style={{ display: "flex", gap: 16, alignItems: "center" }}>
-                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-                  <input type="checkbox" checked={(selected as { feedbackLoops?: boolean }).feedbackLoops ?? true}
-                    onChange={(e) => updateGroup({ feedbackLoops: e.target.checked } as Partial<AgentGroup>)} />
-                  {t("agents.feedbackLoops")}
-                </label>
-                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-                  <input type="checkbox" checked={(selected as { taskDecomposition?: boolean }).taskDecomposition ?? true}
-                    onChange={(e) => updateGroup({ taskDecomposition: e.target.checked } as Partial<AgentGroup>)} />
-                  {t("agents.taskDecomposition")}
-                </label>
+              <label className="form-label" htmlFor="team-name">{t("agents.groupName")}</label>
+              <div className="row">
+                <input id="team-name" className="grow" value={selected.name} onChange={(e) => updateGroup({ name: e.target.value })} />
+                <button type="button" className="icon-btn" title={t("agents.copyGroupTip")} aria-label={t("agents.copyGroupTip")} onClick={() => copyGroupJson(selected)}><Icon name="copy" /></button>
+                <button type="button" className="icon-btn" title={t("agents.duplicateGroupTip")} aria-label={t("agents.duplicateGroupTip")} onClick={() => duplicateGroup(selected)}><Icon name="duplicate" /></button>
+                <button type="button" className="icon-btn danger" title={t("agents.deleteGroupTip")} aria-label={t("agents.deleteGroupTip")} onClick={() => deleteGroup(selected.id)}><Icon name="trash" /></button>
               </div>
             </div>
 
-            <h4 style={{ margin: "24px 0 12px", fontSize: 14 }}>{t("agents.membersTitle")}</h4>
+            <h3 className="section-title">{t("agents.orchestration")}</h3>
+            <div className="mode-picker" role="radiogroup" aria-label={t("agents.orchestration")}>
+              {ORCHESTRATION_STRATEGIES.map((s) => (
+                <button key={s.id} type="button" role="radio" className="mode-tile" data-mode={s.id}
+                  aria-checked={selected.orchestrationMode === s.id} onClick={() => updateGroup({ orchestrationMode: s.id })}>
+                  <ModeDiagram mode={s.id} />{s[lang]}
+                </button>
+              ))}
+            </div>
+            <p className="mode-note">{t(`agents.modeDesc.${selected.orchestrationMode}`)}</p>
+
+            <h3 className="section-title">{t("agents.membersTitle")}</h3>
             {selected.members.map((m) => (
               <MemberEditor key={m.id} member={m} lang={lang} t={t}
                 onFocusMember={() => setFocusMemberId(m.id)}
@@ -363,27 +317,62 @@ export function AgentStudio() {
                 onCopyJson={() => navigator.clipboard.writeText(JSON.stringify(m, null, 2))}
               />
             ))}
-            <button type="button" className="m3-outlined-btn" style={{ marginTop: 8 }} onClick={() => updateGroup({ members: [...selected.members, newMember(lang)] })}>
-              + {t("agents.addMember")}
+            <button type="button" className="m3-outlined-btn" onClick={() => updateGroup({ members: [...selected.members, newMember(lang)] })}>
+              <Icon name="plus" />{t("agents.addMember")}
             </button>
 
-            <div style={{ marginTop: 24, padding: 16, background: "var(--m3-surface-container-highest)", borderRadius: 12 }}>
-              <label className="form-label">{t("agents.prompt")}</label>
-              <textarea className="m3-input" rows={3} value={runPrompt} onChange={(e) => setRunPrompt(e.target.value)} />
-              <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
-                <button type="button" className="m3-filled-btn" onClick={runTeam} disabled={running}>
-                  {running ? "..." : t("agents.runTeam")}
-                </button>
+            <h3 className="section-title">{t("agents.groupSettings")}</h3>
+            <div className="grid-2">
+              <div className="form-row">
+                <label className="form-label" htmlFor="team-conflict">{t("agents.conflictMode")}</label>
+                <select id="team-conflict" className="m3-input" value={selected.conflictMode || "consensus"} onChange={(e) => updateGroup({ conflictMode: e.target.value })}>
+                  {CONFLICT_MODES.map((c) => <option key={c.id} value={c.id}>{c[lang]}</option>)}
+                </select>
+              </div>
+              <div className="form-row">
+                <label className="form-label" htmlFor="team-rounds">{t("agents.maxRounds")}</label>
+                <input id="team-rounds" type="number" className="m3-input" min={1} max={20} value={selected.maxRounds} onChange={(e) => updateGroup({ maxRounds: Math.min(20, Math.max(1, Number(e.target.value))) })} />
+              </div>
+              <div className="form-row">
+                <label className="form-label" htmlFor="team-timeout">{t("agents.timeout")}</label>
+                <input id="team-timeout" type="number" className="m3-input" value={selected.timeoutSec ?? 120} min={0} onChange={(e) => updateGroup({ timeoutSec: Math.max(0, Number(e.target.value)) })} />
+              </div>
+              <div className="form-row">
+                <label className="form-label" htmlFor="team-consensus">{t("agents.consensus")}</label>
+                <input id="team-consensus" type="number" step={0.05} min={0} max={1} className="m3-input" value={selected.consensusThreshold ?? 0.7} onChange={(e) => updateGroup({ consensusThreshold: Math.min(1, Math.max(0, Number(e.target.value))) })} />
+              </div>
+            </div>
+            <div className="row">
+              <label className="check">
+                <input type="checkbox" checked={selected.feedbackLoops ?? true} onChange={(e) => updateGroup({ feedbackLoops: e.target.checked })} />
+                {t("agents.feedbackLoops")}
+              </label>
+              <label className="check">
+                <input type="checkbox" checked={selected.taskDecomposition ?? true} onChange={(e) => updateGroup({ taskDecomposition: e.target.checked })} />
+                {t("agents.taskDecomposition")}
+              </label>
+            </div>
+
+            <div className="m3-card run-box">
+              <label className="form-label" htmlFor="team-task">{t("agents.prompt")}</label>
+              <textarea id="team-task" className="m3-input" rows={3} value={runPrompt} onChange={(e) => setRunPrompt(e.target.value)} />
+              {wantsWeb && !settings?.network?.allowInternet && <p className="field-hint">{t("agents.webOffHint")}</p>}
+              <div className="row">
+                <button type="button" className="m3-filled-btn" onClick={runTeam} disabled={running || !runPrompt.trim()}>{t("agents.runTeam")}</button>
                 {running && (
-                  <button type="button" className="m3-outlined-btn danger" onClick={() => api.stopAgentTeam().catch(() => {})}>
-                    {t("agents.stopTeam")}
-                  </button>
+                  <button type="button" className="m3-outlined-btn danger" onClick={() => api.stopAgentTeam().catch(() => {})}>{t("agents.stopTeam")}</button>
                 )}
               </div>
             </div>
-          </div>
+          </>
         )}
 
+        {tab === "monitor" && result && (
+          <div className={`m3-card form-row${result.failed ? " bubble-error" : ""}`}>
+            <h3>{t("agents.results")}</h3>
+            <div className="bubble-text">{result.text}</div>
+          </div>
+        )}
         {tab === "monitor" && <OrchestrationMonitor />}
       </div>
     </div>
@@ -393,9 +382,9 @@ export function AgentStudio() {
 function MemberEditor({
   member, lang, t, onChange, onRemove, onDuplicate, onCopyJson, onFocusMember, onOpenHelp,
 }: {
-  member: AgentMember & { tools?: string[]; trigger?: string; triggerKeyword?: string; systemPrompt?: string; systemPromptCustomized?: boolean; resources?: Record<string, unknown> };
+  member: AgentMember;
   lang: "ru" | "en";
-  t: (k: string) => string;
+  t: (k: string, o?: Record<string, unknown>) => string;
   onChange: (p: Partial<AgentMember>) => void;
   onRemove: () => void;
   onDuplicate: () => void;
@@ -403,36 +392,46 @@ function MemberEditor({
   onFocusMember: () => void;
   onOpenHelp: () => void;
 }) {
-  const [open, setOpen] = useState(true);
-  const res = member.resources || { ramLimitMb: 2048, cpuCores: [0, 1], maxTokens: 2048, temperature: 0.7, executionOrder: 0 };
+  const { models } = useModels();
+  // Новый агент раскрыт сразу, остальные свёрнуты до строки с ролью и моделью.
+  const [open, setOpen] = useState(() => Date.now() - Number(member.id.split("-")[1]) < 1500);
+  const res = member.resources;
+  const has = (tool: string) => (member.tools || []).includes(tool);
+  const p = member.permissions;
+  const blocked = [
+    has("web_search") && !p.internet && "internet",
+    (has("file_read") || has("file_write")) && !p.files && "files",
+    (member.tools || []).some((x) => x.startsWith("browser_")) && !(p.internet && p.screen) && "screen",
+    has("delegate") && !p.canDelegate && "canDelegate",
+    (has("memory_query") || has("memory_save")) && !p.ltm && "ltm",
+  ].filter(Boolean) as string[];
+  const model = models.find((m) => m.id === member.modelId)?.name ?? (member.modelId === "default" ? t("models.default") : member.modelId);
+  const toggleOpen = () => {
+    setOpen(!open);
+    onFocusMember();
+  };
 
   return (
-    <div className="m3-card" style={{ marginBottom: 12 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }} onClick={() => { setOpen(!open); onFocusMember(); }}>
-        <span>{open ? "▼" : "▶"}</span>
-        <input className="m3-input" style={{ flex: 1, padding: "6px 10px" }} value={member.name}
-          onChange={(e) => onChange({ name: e.target.value })} onClick={(e) => e.stopPropagation()} />
-        <Tooltip text={t("agents.copyMemberTip")}>
-          <button type="button" className="m3-tonal-btn sm" onClick={(e) => { e.stopPropagation(); onCopyJson(); }}>📋</button>
-        </Tooltip>
-        <Tooltip text={t("agents.duplicateMemberTip")}>
-          <button type="button" className="m3-tonal-btn sm" onClick={(e) => { e.stopPropagation(); onDuplicate(); }}>⧉</button>
-        </Tooltip>
-        <Tooltip text={t("agents.guide.title")}>
-          <button type="button" className="m3-tonal-btn sm" onClick={(e) => { e.stopPropagation(); onOpenHelp(); }}>?</button>
-        </Tooltip>
-        <button type="button" className="m3-outlined-btn" style={{ padding: "4px 10px", fontSize: 11 }} onClick={(e) => { e.stopPropagation(); onRemove(); }}>✕</button>
+    <div className="m3-card member">
+      <div className="member-head">
+        <button type="button" className="icon-btn fold" aria-expanded={open} aria-label={member.name} onClick={toggleOpen}><Icon name="chevron" /></button>
+        <input className="m3-input" value={member.name} aria-label={t("agents.memberName")} onChange={(e) => onChange({ name: e.target.value })} />
+        <span className="summary" onClick={toggleOpen}>{AGENT_ROLES.find((r) => r.id === member.role)?.[lang] ?? member.role}, {model}</span>
+        <button type="button" className="icon-btn" title={t("agents.guide.title")} aria-label={t("agents.guide.title")} onClick={onOpenHelp}><Icon name="help" /></button>
+        <button type="button" className="icon-btn" title={t("agents.copyMemberTip")} aria-label={t("agents.copyMemberTip")} onClick={onCopyJson}><Icon name="copy" /></button>
+        <button type="button" className="icon-btn" title={t("agents.duplicateMemberTip")} aria-label={t("agents.duplicateMemberTip")} onClick={onDuplicate}><Icon name="duplicate" /></button>
+        <button type="button" className="icon-btn danger" title={t("agents.removeMember")} aria-label={t("agents.removeMember")} onClick={onRemove}><Icon name="trash" /></button>
       </div>
       {open && (
-        <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 12 }}>
+        <div className="member-body">
           <ModelSelect
             label={t("agents.model")}
             value={member.modelId}
             onChange={(modelId) => onChange({ modelId })}
           />
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-            <div>
+          <div className="grid-2">
+            <div className="form-row">
               <label className="form-label">{t("agents.role")}</label>
               <select className="m3-input" value={member.role} onChange={(e) => {
                 const roleId = e.target.value;
@@ -441,21 +440,28 @@ function MemberEditor({
                 {AGENT_ROLES.map((r) => <option key={r.id} value={r.id}>{r[lang]}</option>)}
               </select>
             </div>
-            <div>
+            <div className="form-row">
               <label className="form-label">{t("agents.trigger")}</label>
-              <select className="m3-input" value={member.trigger || "always"} onChange={(e) => onChange({ trigger: e.target.value } as Partial<AgentMember>)}>
+              <select className="m3-input" value={member.trigger || "always"} onChange={(e) => onChange({ trigger: e.target.value })}>
                 {TRIGGER_CONDITIONS.map((tr) => <option key={tr.id} value={tr.id}>{tr[lang]}</option>)}
               </select>
             </div>
           </div>
 
-          <div>
+          {member.trigger === "keyword" && (
+            <div className="form-row">
+              <label className="form-label">{t("agents.triggerKeyword")}</label>
+              <input className="m3-input" value={member.triggerKeyword} onChange={(e) => onChange({ triggerKeyword: e.target.value })} />
+            </div>
+          )}
+
+          <div className="form-row">
             <label className="form-label">{t("agents.systemPrompt")}</label>
             <textarea
               className="m3-input"
               rows={3}
               value={member.systemPrompt || ""}
-              onChange={(e) => onChange({ systemPrompt: e.target.value, systemPromptCustomized: true } as Partial<AgentMember>)}
+              onChange={(e) => onChange({ systemPrompt: e.target.value, systemPromptCustomized: true })}
               placeholder={t("agents.systemPromptPh")}
             />
             {!member.systemPromptCustomized && (
@@ -463,16 +469,16 @@ function MemberEditor({
             )}
           </div>
 
-          <div>
+          <div className="form-row">
             <label className="form-label">{t("agents.tools")}</label>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            <div className="chips">
               {AGENT_TOOLS.map((tool) => {
                 const active = (member.tools || []).includes(tool.id);
                 return (
                   <button key={tool.id} type="button" className={`m3-chip ${active ? "active" : ""}`}
                     onClick={() => {
                       const tools = member.tools || [];
-                      onChange({ tools: active ? tools.filter((x) => x !== tool.id) : [...tools, tool.id] } as Partial<AgentMember>);
+                      onChange({ tools: active ? tools.filter((x) => x !== tool.id) : [...tools, tool.id] });
                     }}>
                     {tool[lang]}
                   </button>
@@ -481,38 +487,44 @@ function MemberEditor({
             </div>
           </div>
 
-          <div>
+          <div className="form-row">
             <label className="form-label">{t("agents.permissions")}</label>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-              {(["internet", "camera", "microphone", "screen", "files", "tools", "canDelegate", "veto", "stm", "ltm", "sharedMemory"] as const).map((k) => {
-                const perms = member.permissions as Record<string, boolean>;
-                const key = k === "canDelegate" ? "canDelegate" : k === "sharedMemory" ? "sharedMemory" : k;
-                if (!(key in perms) && key !== "sharedMemory" && key !== "files" && key !== "tools" && key !== "veto") return null;
-                const val = key === "sharedMemory" ? (member.permissions as { sharedMemory?: boolean }).sharedMemory : perms[key];
+            <div className="chips">
+              {(["internet", "screen", "files", "tools", "canDelegate", "veto", "stm", "ltm"] as const).map((key) => {
+                const val = member.permissions[key];
                 return (
-                  <button key={k} type="button" className={`m3-chip ${val ? "active" : ""}`}
+                  <button key={key} type="button" className={`m3-chip ${val ? "active" : ""}`}
                     onClick={() => onChange({
                       permissions: { ...member.permissions, [key]: !val },
                     })}>
-                    {t(`agents.perm.${k}`)}
+                    {t(`agents.perm.${key}`)}
                   </button>
                 );
               })}
             </div>
+            {blocked.length > 0 && (
+              <p className="field-hint">{t("agents.blockedTools", { list: blocked.map((k) => t(`agents.perm.${k}`)).join(", ") })}</p>
+            )}
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
+          <SkillPicker value={member.skills || []} onChange={(skills) => onChange({ skills })} />
+
+          <div className="grid-4">
             <div>
-              <label className="form-label">RAM (MB)</label>
-              <input type="number" className="m3-input" value={res.ramLimitMb as number} onChange={(e) => onChange({ resources: { ...res, ramLimitMb: Number(e.target.value) } } as Partial<AgentMember>)} />
+              <label className="form-label">{t("agents.order")}</label>
+              <input type="number" min={0} className="m3-input" value={res.executionOrder} onChange={(e) => onChange({ resources: { ...res, executionOrder: Math.max(0, Number(e.target.value)) } })} />
+            </div>
+            <div>
+              <label className="form-label">{t("chat.ramLimit")}</label>
+              <input type="number" className="m3-input" value={res.ramLimitMb} onChange={(e) => onChange({ resources: { ...res, ramLimitMb: Number(e.target.value) } })} />
             </div>
             <div>
               <label className="form-label">{t("agents.maxTokens")}</label>
-              <input type="number" className="m3-input" value={res.maxTokens as number} onChange={(e) => onChange({ resources: { ...res, maxTokens: Number(e.target.value) } } as Partial<AgentMember>)} />
+              <input type="number" className="m3-input" value={res.maxTokens} onChange={(e) => onChange({ resources: { ...res, maxTokens: Math.max(16, Number(e.target.value)) } })} />
             </div>
             <div>
-              <label className="form-label">Temperature</label>
-              <input type="number" step={0.1} className="m3-input" value={res.temperature as number} onChange={(e) => onChange({ resources: { ...res, temperature: Number(e.target.value) } } as Partial<AgentMember>)} />
+              <label className="form-label">{t("chat.temperature")}</label>
+              <input type="number" step={0.1} className="m3-input" value={res.temperature} onChange={(e) => onChange({ resources: { ...res, temperature: Number(e.target.value) } })} />
             </div>
           </div>
         </div>

@@ -1,107 +1,128 @@
 {
-  "app": { "name": "Silenium", "tagline": "Isolated local AI: agents, memory, dual mouse", "loading": "Loading…" },
-  "layout": { "online": "Local" },
+  "app": {
+    "name": "Silenium",
+    "tagline": "Local AI: chats, agent teams and memory on your own computer",
+    "loading": "Loading…",
+    "working": "The model is working. Open"
+  },
+  "layout": {},
   "language": {
     "title": "Choose language",
     "subtitle": "You can change it anytime in settings",
-    "ru": "Русский", "en": "English", "continue": "Continue",
-    "features": { "local": "100% local", "secure": "Network isolation", "innovative": "150+ settings" }
+    "features": {
+      "local": "100% local",
+      "secure": "Network isolation",
+      "innovative": "Agent teams"
+    }
   },
   "nav": {
-    "chats": "Chats", "agents": "Agents", "models": "Models", "memory": "Memory",
-    "network": "Network", "devices": "Devices", "settings": "Settings", "help": "Help",
+    "chats": "Chats",
+    "agents": "Agents",
+    "models": "Models",
+    "memory": "Memory",
+    "network": "Network",
+    "devices": "Devices",
+    "settings": "Settings",
+    "help": "Help",
     "subtitle": {
       "chats": "Talk to local models and agent teams",
       "agents": "Build multi-model teams with roles and tools",
       "models": "Load GGUF from disk or Hugging Face",
       "memory": "Short-term and long-term AI memory",
       "network": "Request monitor and audit log",
-      "devices": "Camera, microphone, screen, and agent browser",
-      "settings": "150+ performance and security options",
-      "help": "Quick guide to Silenium features"
-    }
+      "devices": "Screen, camera, microphone and the agent browser",
+      "settings": "Hardware, model, memory, network and permissions",
+      "help": "Quick guide to Silenium features",
+      "skills": "Instructions that teach models to work your way"
+    },
+    "skills": "Skills"
   },
   "onboarding": {
     "stepOf": "Step {{current}} of {{total}}",
-    "next": "Next", "back": "Back", "skip": "Skip", "finish": "Get started",
-    "tags": {
-      "welcome": "Start", "local": "Models", "isolation": "Security",
-      "memory": "Memory", "injection": "Innovation", "agents": "Agents",
-      "permissions": "Permissions", "innovation": "Advanced", "ready": "Ready"
-    },
+    "next": "Next",
+    "back": "Back",
+    "skip": "Skip",
+    "finish": "Get started",
     "welcome": {
       "title": "Welcome to Silenium",
-      "desc": "A next-gen platform for running neural networks locally with full control over data, resources, and AI behavior.",
-      "feat1": "Cross-platform: Windows and Linux",
-      "feat2": "150+ performance and security settings",
-      "feat3": "Full localization (RU/EN)"
+      "desc": "The app runs language models right on your computer. Your chats, memory and files stay with you.",
+      "feat1": "Works offline once a model is downloaded",
+      "feat2": "Interface in English and Russian",
+      "feat3": "Everything can be changed later"
     },
     "local": {
-      "title": "Local neural networks",
-      "desc": "Run models from Hugging Face or disk. Supports GGUF, ONNX, Safetensors, PT and more.",
-      "feat1": "Hugging Face Hub and local paths",
-      "feat2": "RAM, CPU and GPU management",
-      "feat3": "Flash Attention, KV-cache optimization"
+      "title": "Local models",
+      "desc": "You need a model in GGUF format. Download one from Hugging Face inside the app or pick a file on disk.",
+      "feat1": "A small Starter model is available for a first try",
+      "feat2": "Downloaded files are checked against their checksum",
+      "feat3": "Runs on the CPU or the graphics card"
     },
     "isolation": {
-      "title": "Isolation and security",
-      "desc": "Three network modes: full isolation, API-only whitelist, or open access. Every request is visible in the monitor.",
-      "feat1": "AI cannot reach the network without permission",
-      "feat2": "Real-time HTTP request monitor",
-      "feat3": "Prompt injection and exfiltration protection"
+      "title": "Network access under control",
+      "desc": "By default chats and agents have no internet access. You decide who may go where.",
+      "feat1": "Three modes: closed, listed addresses only, open",
+      "feat2": "Every request the app makes shows in the monitor",
+      "feat3": "Home network addresses are blocked for agents"
     },
     "memory": {
-      "title": "Dual-layer memory",
-      "desc": "Short-term (STM) and long-term (LTM) memory with semantic search and cross-chat/model transfer.",
-      "feat1": "STM — current dialogue context",
-      "feat2": "LTM — facts transferable between chats",
-      "feat3": "Auto consolidate STM → LTM"
+      "title": "Memory",
+      "desc": "Short-term memory keeps the current conversation; long-term memory keeps facts for later.",
+      "feat1": "STM: recent messages of a chat",
+      "feat2": "LTM: entries you can move between chats",
+      "feat3": "Both can be encrypted or turned off"
     },
     "injection": {
-      "title": "Global injections",
-      "desc": "Unique feature: text automatically added to EVERY message — prefix, suffix, hidden context.",
-      "feat1": "System prefix and user suffix",
-      "feat2": "Memory summary and timestamp injection",
-      "feat3": "Per-agent overrides"
+      "title": "Shared instructions",
+      "desc": "Text every model receives in all chats: reply style, facts about you, the current time.",
+      "feat1": "An instruction before the conversation",
+      "feat2": "A suffix for every message",
+      "feat3": "Date and time if you want them"
     },
     "agents": {
-      "title": "AI agent teams",
-      "desc": "10 orchestration strategies, 12 roles, 14 tools — full Agent Studio for multi-model teams.",
-      "feat1": "Sequential, parallel, hierarchical, MapReduce, and more",
-      "feat2": "Permissions: internet, files, delegation, veto, memory",
-      "feat3": "Real-time orchestration monitor"
+      "title": "Agent teams",
+      "desc": "Several agents with different roles and models work on one task together.",
+      "feat1": "10 ways to work together and 12 roles",
+      "feat2": "Tools: search, files, memory, calculator, browser",
+      "feat3": "You can watch the work step by step"
     },
     "permissions": {
-      "title": "Permissions & limits",
-      "desc": "Per-chat and per-agent permissions: internet, devices, files, tools. RAM, CPU, and token limits.",
-      "feat1": "Chat rights: STM, LTM, CHAT_ONLY / MODEL_SHARED / GLOBAL",
-      "feat2": "Operation limits, timeouts, consensus threshold",
-      "feat3": "79+ settings in 9 categories"
-    },
-    "innovation": {
-      "title": "Innovative technologies",
-      "desc": "Silenium includes cutting-edge algorithms: neuroplastic memory, quantum context layers, holographic compression.",
-      "feat1": "Cognitive load balancer",
-      "feat2": "Synaptic request routing",
-      "feat3": "Meta-cognition and dream consolidation",
-      "chips": { "cognitive": "Cognitive AI", "quantum": "Quantum context", "holographic": "Holographic" }
+      "title": "Permissions",
+      "desc": "Every chat and agent has its own permissions. A chat cannot grant more than the settings allow.",
+      "feat1": "Internet, files, screen and tools are separate switches",
+      "feat2": "Files are available only inside the chosen folder",
+      "feat3": "Token and time limits"
     },
     "ready": {
-      "title": "All set!",
-      "desc": "Silenium is ready. All parameters can be changed in Settings — 150+ options available.",
-      "feat1": "One-click reset to defaults",
-      "feat2": "Help with description of every feature"
+      "title": "All set",
+      "desc": "Download or pick a model in Models, then write a message in a chat.",
+      "feat1": "Settings can be reset with one button",
+      "feat2": "Help describes every section"
     }
   },
   "chat": {
-    "newChat": "New chat", "placeholder": "Type a message...", "send": "Send", "stop": "Stop", "stopped": "Stopped",
-    "delete": "Delete chat", "deleteConfirm": "Delete this chat permanently?", "export": "Save chat",
-    "thinking": "Reasoning", "generating": "Model is generating (first run may take minutes)...",
-    "attach": "Attach", "stm": "STM", "ltm": "LTM", "internet": "Internet",
-    "internetSearchHint": "With 🌐 on, Silenium fetches online data (weather via wttr.in, other queries via DuckDuckGo) and adds it to the prompt.",
-    "tokens": "Tokens", "tokensOut": "out tok", "latency": "Latency", "offline": "No internet",
-    "messageProps": "Message properties", "generatingShort": "generating…", "yes": "yes",
-    "attachments": "Attachments", "attachmentsCount": "file(s)",
+    "newChat": "New chat",
+    "placeholder": "Type a message...",
+    "send": "Send",
+    "stop": "Stop",
+    "stopped": "Stopped",
+    "delete": "Delete chat",
+    "deleteConfirm": "Delete this chat permanently?",
+    "export": "Save chat",
+    "thinking": "Reasoning",
+    "generating": "Model is generating (first run may take minutes)...",
+    "attach": "Attach",
+    "stm": "STM",
+    "ltm": "LTM",
+    "internet": "Internet",
+    "internetSearchHint": "With internet on, Silenium searches when asked (“search the web”, “weather”) and passes the results to the model. Weather comes from wttr.in, the rest from DuckDuckGo or, if it does not answer, from Wikipedia.",
+    "tokens": "Tokens",
+    "tokensOut": "out tok",
+    "latency": "Latency",
+    "messageProps": "Message properties",
+    "generatingShort": "generating…",
+    "yes": "yes",
+    "attachments": "Attachments",
+    "attachmentsCount": "file(s)",
     "teamParamsHint": "Temperature, token limit, and RAM are set per agent in Agents.",
     "maxTokensReply": "Max reply tokens",
     "maxTokensReplyHint": "Limit per single model reply (not context window). If the model loops, try 256–512.",
@@ -118,9 +139,14 @@
       "agents": "Agent messages",
       "stopped": "Stopped"
     },
-    "camera": "Camera", "mic": "Microphone", "stopMic": "Stop",
-    "settingsTitle": "Chat properties", "chatTitle": "Title",
-    "temperature": "Temperature", "maxTokens": "Max tokens", "ramLimit": "RAM (MB)",
+    "camera": "Camera",
+    "mic": "Microphone",
+    "stopMic": "Stop",
+    "settingsTitle": "Chat properties",
+    "chatTitle": "Title",
+    "temperature": "Temperature",
+    "maxTokens": "Max tokens",
+    "ramLimit": "RAM (MB)",
     "genPreset": "Response style",
     "presetCreative": "Creative",
     "presetBalanced": "Balanced",
@@ -132,247 +158,83 @@
     "modeTeamDisabled": "Create a team in Agents first",
     "singleModelHint": "The model below generates replies in this chat.",
     "teamModelHint": "Each agent uses its own model — chat-wide model selection is hidden.",
-    "starterDownloadHint": "Built-in lightweight model (~200 MB) for a quick start without Hugging Face.",
+    "starterDownloadHint": "A small model (about 270 MB) to try the app.",
     "starterDownloadBtn": "Download Silenium Starter",
     "starterLimitHint": "Starter (~360M) — for complex or slang questions, use a 1B+ Q4 GGUF model from Models.",
-    "agentGroup": "Agent team", "noAgentGroup": "No team",
-    "agentTeam": "Agent team", "agentNoResponse": "Team returned no response",
-    "workspaceFolder": "Agent workspace folder", "workspaceHint": "Agents with file_read/file_write work only inside this folder and subfolders.",
-    "workspacePh": "No folder selected", "workspacePick": "Pick folder",
+    "agentGroup": "Agent team",
+    "agentTeam": "Agent team",
+    "agentNoResponse": "Team returned no response",
+    "workspaceFolder": "Agent workspace folder",
+    "workspaceHint": "Agents with file_read/file_write work only inside this folder and subfolders.",
+    "workspacePh": "No folder selected",
+    "workspacePick": "Pick folder",
     "systemPromptPh": "Local instructions for this chat only...",
     "emptyTitle": "No chat selected",
     "emptyDesc": "Create a new chat to start a dialogue with a local model or agent team.",
     "sidebarEmpty": "No chats yet. Click «New chat» to get started.",
     "welcomeTitle": "How to begin",
-    "welcomeStep1": "Open ⚙ Chat properties — pick a model or agent team",
-    "welcomeStep2": "Download Silenium Starter from Models if you need a quick start",
-    "welcomeStep3": "Type a message — replies are generated entirely on your machine",
-    "errorGeneric": "Could not get a reply. Try again or check the model in settings. ({{err}})",
-    "welcomeHint": "⚙ Chat properties — Single model vs Agent team, Starter download, and permissions. Camera and mic are at the bottom.",
-    "showSettings": "Show properties", "hideSettings": "Hide properties",
-    "mediaOnly": "[media attachment]", "enableCamera": "Enable camera in chat permissions",
+    "welcomeStep1": "Pick a model or an agent team in chat properties.",
+    "welcomeStep2": "No models yet? Download Silenium Starter in Models.",
+    "welcomeStep3": "Write a message. The reply is computed on your computer.",
+    "errorGeneric": "No reply: {{err}}",
+    "mediaOnly": "[media attachment]",
+    "enableCamera": "Enable camera in chat permissions",
     "enableMic": "Enable microphone in chat permissions",
-    "cameraError": "Camera: {{err}}", "micError": "Microphone: {{err}}",
-    "capture": "Capture", "cancel": "Cancel",
-    "live": "Camera + mic", "liveHint": "Live preview — send video frame and voice to chat",
-    "sendLive": "Send to chat", "enableLive": "Enable camera and microphone in chat permissions",
+    "cameraError": "Camera: {{err}}",
+    "micError": "Microphone: {{err}}",
+    "capture": "Capture",
+    "cancel": "Cancel",
+    "live": "Camera + mic",
+    "liveHint": "Live preview — send video frame and voice to chat",
+    "sendLive": "Send to chat",
+    "enableLive": "Enable camera and microphone in chat permissions",
     "liveError": "Live: {{err}}",
-    "permsTitle": "Chat permissions", "systemPrompt": "Chat system instructions",
+    "permsTitle": "Chat permissions",
+    "systemPrompt": "Chat system instructions",
     "perm": {
-      "internet": "Internet", "stm": "STM", "ltm": "LTM", "camera": "Camera",
-      "microphone": "Microphone", "screen": "Screen", "files": "Files", "tools": "Tools"
+      "internet": "Internet",
+      "stm": "STM",
+      "ltm": "LTM",
+      "camera": "Camera",
+      "microphone": "Microphone",
+      "screen": "Screen",
+      "files": "Files",
+      "tools": "Tools"
     },
     "permTip": {
       "internet": "Allow web search and HTTP for this chat",
-      "stm": "Short-term memory (5–200 messages)",
-      "ltm": "Long-term memory across sessions",
-      "camera": "Camera capture", "microphone": "Microphone recording",
-      "screen": "Screen capture", "files": "File read/write",
-      "tools": "Agent tools (calculator, JSON, etc.)"
-    }
+      "stm": "The model remembers earlier messages of this chat",
+      "ltm": "Facts saved in long-term memory",
+      "camera": "Camera buttons below the input",
+      "microphone": "Recording buttons below the input",
+      "screen": "Agent browser for the agents of this chat",
+      "files": "Workspace files for the agents of this chat",
+      "tools": "Agent tools: calculator, JSON, memory and more"
+    },
+    "defaultTitle": "Chat",
+    "fileTooBig": "“{{name}}” is larger than {{mb}} MB. Change the limit in Settings → Permissions.",
+    "removeAttachment": "Remove “{{name}}”",
+    "taskStatus": {
+      "completed": "Done",
+      "cancelled": "Stopped",
+      "failed": "The team could not finish the task"
+    },
+    "offline": "Offline",
+    "teamWorking": "The team is working. Follow it in Agents, on the Monitor tab",
+    "closeSettings": "Close chat properties",
+    "workspaceClear": "Stop using the folder",
+    "seconds": "{{n}} s"
   },
   "settings": {
-    "title": "Settings", "save": "Save", "saved": "Saved",
-    "reset": "Reset to defaults", "resetConfirm": "Reset all settings?",
-    "search": "Search settings...", "language": "Interface language",
-    "sections": { "hardware": "Hardware", "optimization": "Optimization" },
-    "tabs": {
-      "ram": "Memory & RAM", "cpu": "CPU & threading",
-      "inference": "Default output", "injection": "System instructions",
-      "memory": "AI memory", "internet": "Internet & web",
-      "permissions": "Default permissions", "appearance": "Appearance",
-      "advanced": "Advanced + agents",
-      "innovation": "Innovation", "system": "System", "performance": "Performance",
-      "network": "Network", "security": "Security", "devices": "Devices",
-      "agents": "Agents", "models": "Models", "ui": "Interface"
-    },
-    "system": {
-      "ramLimit": "RAM limit (MB)", "ramLimitDesc": "Maximum RAM for the application",
-      "ramSoft": "Soft limit (%)", "cpuCores": "CPU cores", "cpuCoresDesc": "Comma-separated: 0,1,2,3",
-      "cpuAffinity": "CPU affinity",
-      "computeDevice": "Compute device",
-      "computeDeviceDesc": "CPU — processor only; GPU — video card; Auto — based on VRAM and layers",
-      "computeCpu": "CPU only",
-      "computeGpu": "GPU (VRAM)",
-      "computeAuto": "Auto",
-      "gpuLayers": "GPU layers",
-      "gpuLayersDesc": "0 = auto from VRAM in GPU/Auto mode; ignored in CPU mode",
-      "gpuMemory": "VRAM (MB)",
-      "threads": "Threads", "batchSize": "Batch", "mmap": "Memory-map", "mlock": "Mlock RAM",
-      "hugePages": "Huge Pages", "prefetchModels": "Prefetch models",
-      "priority": "Priority", "ioPriority": "I/O priority", "swap": "Swap",
-      "diskCache": "Disk cache", "oomPolicy": "OOM policy",
-      "vramReserve": "VRAM reserve (MB)", "vramReserveDesc": "Reserved video memory",
-      "thermal": "Thermal throttle (°C)"
-    },
-    "appearance": {
-      "theme": "Theme",
-      "themeDesc": "Applies immediately when selected",
-      "fontSize": "Font size",
-      "compact": "Compact UI",
-      "tokenCounter": "Token counter in chat",
-      "animations": "Interface animations",
-      "themes": {
-        "dark": "Dark",
-        "light": "Light",
-        "oled": "OLED (true black)",
-        "midnight": "Midnight",
-        "aurora": "Aurora"
-      }
-    },
-    "innovation": {
-      "badgeHint": "Experimental Silenium feature — hover ! for description",
-      "title": "Silenium innovative technologies",
-      "desc": "Cutting-edge algorithms for context, memory, and cognitive load management.",
-      "cognitive": "Cognitive layer", "context": "Context", "streaming": "Streaming", "advanced": "Advanced",
-      "cognitiveLoadBalancer": "Cognitive load balancer",
-      "cognitiveLoadBalancerDesc": "Automatically distributes load across models by query complexity",
-      "cognitiveThreshold": "Load threshold",
-      "neuroplastic": "Neuroplastic memory",
-      "neuroplasticDesc": "Memory adapts to user's communication style",
-      "adaptationRate": "Adaptation rate",
-      "synapticRouting": "Synaptic routing",
-      "synapticRoutingDesc": "Inference path selection (Silenium Core vs llama-cli). Not in-model MoE — see Help → Mixture of Experts",
-      "synapticPriority": "Path priority",
-      "contextDna": "Context DNA",
-      "contextDnaDesc": "Unique genetic code of each chat's context",
-      "dnaMutation": "DNA mutation rate",
-      "holographic": "Holographic context",
-      "holographicDesc": "Compress context into holographic multi-dimensional representation",
-      "holographicDims": "Projection dims",
-      "quantumLayers": "Quantum context layers",
-      "quantumEntangle": "Quantum entanglement",
-      "thoughtStream": "Thought streaming",
-      "thoughtStreamDesc": "Streamed output plus a gentle think-first hint — no internal tags in the reply",
-      "thoughtMaxTokens": "Reasoning token budget",
-      "thoughtMaxTokensDesc": "Max tokens for the model reasoning (think) block",
-      "streamBuffer": "Buffer (ms)",
-      "attentionCascade": "Attention cascade",
-      "cascadeDepth": "Cascade depth",
-      "emotionMirror": "Emotion mirror",
-      "emotionIntensity": "Intensity",
-      "neuralMesh": "Neural Mesh Sync",
-      "neuralMeshDesc": "Sync between devices on local network",
-      "dreamConsolidation": "Dream consolidation",
-      "dreamDesc": "Background memory consolidation when idle",
-      "dreamSchedule": "Schedule",
-      "crossModal": "Cross-modal fusion",
-      "visionWeight": "Vision weight", "audioWeight": "Audio weight",
-      "predictivePrefetch": "Predictive prefetch",
-      "neuralFirewall": "Neural firewall",
-      "firewallSens": "Sensitivity",
-      "metaCognition": "Meta-cognition",
-      "metaCognitionDesc": "Model analyzes quality of its own responses",
-      "echoBreaker": "Echo chamber breaker",
-      "echoBreakerDesc": "Prevents repetitive responses",
-      "chronosync": "ChronoSync memory",
-      "swarm": "Swarm intelligence",
-      "latentNav": "Latent space navigation",
-      "whisperMode": "Whisper mode",
-      "whisperBudget": "Whisper token budget",
-      "prefetchHorizon": "Prefetch horizon (tokens)",
-      "personaFluidity": "Persona fluidity",
-      "personaFluidityDesc": "Blends global system prefix with assistant role",
-      "personaBlend": "Persona blend ratio",
-      "temporalAnchor": "Temporal anchoring",
-      "temporalAnchorDesc": "Weights recent memory within a time window",
-      "temporalWindow": "Anchor window (min)",
-      "metaInterval": "Meta-cognition interval",
-      "echoBoost": "Echo diversity boost",
-      "chronosyncGranularity": "ChronoSync granularity",
-      "chronosyncMessage": "Per message",
-      "chronosyncSession": "Per session",
-      "chronosyncDay": "Per day",
-      "swarmParticles": "Swarm particles",
-      "latentSteps": "Latent nav steps",
-      "ambientHarvest": "Ambient context harvest",
-      "ambientHarvestDesc": "Periodically harvests ambient context into memory",
-      "ambientInterval": "Harvest interval (sec)",
-      "resonance": "Resonance tuning",
-      "resonanceDesc": "Experimental generation rhythm tuning",
-      "resonanceHz": "Resonance frequency (Hz)"
-    },
-    "performance": {
-      "turbo": "Turbo mode", "turboDesc": "Maximum performance at RAM cost",
-      "turboBoost": "RAM boost (%)", "dynamicBatch": "Dynamic batching",
-      "pipeline": "Pipeline parallelism", "pipelineStages": "Stages",
-      "continuousBatch": "Continuous batching", "prefixCache": "Prefix cache",
-      "kvOffload": "KV-cache offload", "kvDevice": "Offload device",
-      "mixedPrecision": "Mixed precision", "compileGraph": "Graph compilation",
-      "warmup": "Warmup tokens", "idlePower": "Idle power save",
-      "latencyTarget": "Latency target (ms)", "queueDepth": "Queue depth",
-      "dynamicBatchMax": "Dynamic batch max",
-      "prefixCacheTtl": "Prefix cache TTL (min)",
-      "idleThreshold": "Idle power threshold (min)",
-      "priorityQueue": "Priority queue inference",
-      "tensorShards": "Tensor parallel shards"
-    },
-    "security": {
-      "encryptSettings": "Encrypt settings", "encryptMemory": "Encrypt memory",
-      "confirmInternet": "Confirm internet", "confirmDevice": "Confirm devices",
-      "auditLog": "Audit log", "sandbox": "Process isolation",
-      "promptShield": "Injection shield", "shieldAggro": "Aggressiveness",
-      "exfilGuard": "Exfiltration guard", "clipboard": "Clipboard sanitization",
-      "modelIntegrity": "Model integrity check", "autoLock": "Auto-lock (min)",
-      "auditRetention": "Audit log retention (days)",
-      "apiKeyVault": "API key vault",
-      "networkFingerprint": "Network fingerprint check"
-    },
-    "advanced": {
-      "debugMode": "Debug mode",
-      "watchdog": "Watchdog",
-      "sandbox": "Sandbox",
-      "logLevel": "Log level"
-    },
-    "memory": {
-      "stmSection": "Short-term (STM)", "ltmSection": "Long-term (LTM)", "transferSection": "Transfer",
-      "stmEnabled": "STM enabled", "stmMaxTokens": "Max tokens",
-      "stmMaxMessages": "STM messages (5–200)", "stmMaxMessagesDesc": "Recent context per chat",
-      "stmTtl": "TTL (min)",
-      "workingSlots": "Working memory slots", "ltmEnabled": "LTM enabled",
-      "ltmMaxEntries": "Max entries", "episodic": "Episodic memory",
-      "procedural": "Procedural memory", "graph": "Memory graph",
-      "forgettingCurve": "Forgetting curve", "transferPolicy": "Transfer policy",
-      "crossChat": "Cross-chat", "crossModel": "Cross-model",
-      "autoConsolidate": "Auto-consolidate", "encryption": "Encryption",
-      "semanticSearch": "Semantic search", "recallTopK": "Top-K"
-    },
-    "network": {
-      "isolation": "Isolation", "isolationFull": "Full", "isolationApi": "API only", "isolationNone": "Open",
-      "allowInternet": "Internet", "offlineFallback": "Offline fallback",
-      "apiEndpoints": "API whitelist", "proxy": "Proxy", "tor": "Tor",
-      "egressFilter": "Egress filter", "rateLimit": "Rate limit (RPM)",
-      "logRequests": "Log requests", "blockPrivate": "Block private IPs",
-      "tls": "TLS", "doh": "DNS over HTTPS"
-    },
-    "injection": {
-      "title": "Global per-message injections",
-      "desc": "Text automatically added to every message.",
-      "enabled": "Enable", "systemPrefix": "System prefix",
-      "systemPrefixDesc": "Added before every user message",
-      "userSuffix": "Suffix", "hiddenContext": "Hidden context",
-      "hiddenContextDesc": "Invisible to user, visible to model",
-      "injectMemory": "Memory summary", "injectDevice": "Device state",
-      "injectTime": "Timestamp", "injectLocale": "Locale"
-    },
+    "title": "Settings",
+    "save": "Save",
+    "saved": "Saved",
+    "reset": "Reset to defaults",
+    "search": "Search settings...",
+    "language": "Interface language",
     "inference": {
-      "section": "Inference parameters",
-      "ggufRuntime": "GGUF engine",
-      "ggufRuntimeDesc": "Silenium Core — built-in (recommended, no extra DLLs). Synaptic Auto — innovation routing. llama-cli — external process.",
-      "ggufSileniumCore": "Silenium Core (embedded)",
-      "ggufSynapticAuto": "Synaptic Auto (innovations)",
-      "ggufLlamaCli": "llama-cli (external)",
-      "modelFormat": "Model format",
-      "context": "Context size",
-      "contextDesc": "How many tokens of history and prompt fit in model memory",
-      "temperature": "Temperature",
-      "temperatureDesc": "Higher = more creative; lower = more precise and predictable",
-      "topK": "Top-K",
-      "topKDesc": "Limit next-token choices (0 = no limit)",
-      "streaming": "Streaming generation",
-      "streamingDesc": "Show the reply as it is generated, not all at once at the end",
       "runtimeTitle": "Engine status",
-      "runtimeDesc": "Silenium Core is bundled in the app. llama-cli is only needed for Synaptic (latency) or llama-cli mode.",
+      "runtimeDesc": "The built-in engine needs no installation. llama-cli is a separate program by the llama.cpp authors.",
       "runtimeBrowser": "Available only in the Tauri desktop app.",
       "activeEngine": "Active path",
       "embeddedEngine": "Silenium Core",
@@ -381,103 +243,442 @@
       "notInstalled": "not installed",
       "installLlama": "Install llama-cli",
       "reinstallLlama": "Reinstall llama-cli",
-      "coreNoCliHint": "Silenium Core mode does not require a separate llama-cli — native libs are bundled.",
       "engines": {
-        "silenium_core": "Silenium Core",
+        "silenium_core": "built-in",
         "llama_cli": "llama-cli",
-        "hybrid": "Hybrid"
+        "none": "not installed"
+      },
+      "ready": "Ready",
+      "notBuilt": "Not in this build"
+    },
+    "resetConfirm": "Reset all settings? Agent teams, chats and memory will stay.",
+    "unsaved": "Not saved",
+    "nothingFound": "Nothing found",
+    "tabs": {
+      "system": "Hardware",
+      "inference": "Model",
+      "injection": "Shared instructions",
+      "memory": "AI memory",
+      "network": "Network",
+      "permissions": "Permissions",
+      "appearance": "Appearance"
+    },
+    "fields": {
+      "system": {
+        "ramLimitMb": {
+          "title": "Memory for the model (MB)",
+          "desc": "Limits the context size: below 12 GB to 8192 tokens, below 16 GB to 16384"
+        },
+        "threadCount": {
+          "title": "CPU threads",
+          "desc": "The number of physical cores usually works best"
+        },
+        "batchSize": {
+          "title": "Batch size",
+          "desc": "How many prompt tokens are processed at once"
+        },
+        "computeDevice": {
+          "title": "Compute device",
+          "desc": "The graphics card works only if the engine was built with support for it"
+        },
+        "gpuLayers": {
+          "title": "Model layers on the GPU",
+          "desc": "0 picks the number from the video memory size"
+        },
+        "gpuMemoryMb": {
+          "title": "Video memory (MB)",
+          "desc": "Enter the memory of your graphics card; the layer count is based on it"
+        },
+        "vramReserveMb": {
+          "title": "Video memory to leave free (MB)"
+        },
+        "kvOffload": {
+          "title": "Keep context in video memory",
+          "desc": "Faster, but uses more video memory"
+        },
+        "mmapEnabled": {
+          "title": "Memory-map the model",
+          "desc": "Starts faster without copying the model into memory. The built-in engine always does this"
+        },
+        "mlockEnabled": {
+          "title": "Lock the model in memory",
+          "desc": "Keeps the model out of the swap file"
+        }
+      },
+      "inference": {
+        "ggufRuntime": {
+          "title": "Engine",
+          "desc": "What runs GGUF models"
+        },
+        "contextLength": {
+          "title": "Context size",
+          "desc": "How many tokens of the conversation the model sees. More needs more memory"
+        },
+        "temperature": {
+          "title": "Temperature for new chats",
+          "desc": "Higher is more varied, lower is more precise"
+        },
+        "topP": {
+          "title": "Top-P",
+          "desc": "Drops unlikely words. 1 keeps all"
+        },
+        "topK": {
+          "title": "Top-K",
+          "desc": "How many word candidates to consider. 0 means all"
+        },
+        "repeatPenalty": {
+          "title": "Repeat penalty",
+          "desc": "1 means no penalty"
+        },
+        "seed": {
+          "title": "Random seed",
+          "desc": "The same number gives the same replies. -1 is random"
+        },
+        "streaming": {
+          "title": "Show the reply as it is written"
+        }
+      },
+      "globalMessageInjection": {
+        "enabled": {
+          "title": "Add shared instructions",
+          "desc": "Applies to all chats and teams"
+        },
+        "systemPrefix": {
+          "title": "Instruction for the model"
+        },
+        "hiddenContext": {
+          "title": "Extra facts",
+          "desc": "The model sees them; the chat does not show them"
+        },
+        "userSuffix": {
+          "title": "Message suffix",
+          "desc": "Added to the end of each of your messages"
+        },
+        "injectTimestamp": {
+          "title": "Tell the date and time"
+        },
+        "injectLocale": {
+          "title": "Tell the interface language"
+        }
+      },
+      "innovation": {
+        "echoChamberBreaker": {
+          "title": "Break repetition",
+          "desc": "If the model gave the same reply twice, the next one is made more varied"
+        },
+        "emotionMirror": {
+          "title": "Notice the mood",
+          "desc": "Suggests a fitting tone from the words in your message"
+        },
+        "metaCognitionLoop": {
+          "title": "Ask the model to check itself",
+          "desc": "Adds a request to check the logic of the reply"
+        },
+        "metaCognitionInterval": {
+          "title": "Check every N messages"
+        },
+        "neuralWhisperMode": {
+          "title": "Brief replies"
+        },
+        "whisperTokenBudget": {
+          "title": "Brief reply length (tokens)"
+        }
+      },
+      "memory": {
+        "stmEnabled": {
+          "title": "Remember the conversation (STM)"
+        },
+        "stmMaxTokens": {
+          "title": "STM size per chat (tokens)"
+        },
+        "stmMaxMessages": {
+          "title": "Messages in STM"
+        },
+        "stmTtlMinutes": {
+          "title": "Forget the conversation after (min)",
+          "desc": "0 means never"
+        },
+        "ltmEnabled": {
+          "title": "Long-term memory (LTM)"
+        },
+        "ltmMaxEntries": {
+          "title": "Entries in LTM",
+          "desc": "The least important go when it is full"
+        },
+        "recallTopK": {
+          "title": "Entries to recall",
+          "desc": "This many LTM entries are added to a question"
+        },
+        "decayRate": {
+          "title": "Forgetting rate per day",
+          "desc": "Older entries are recalled less often. 0 ignores age"
+        },
+        "autoConsolidate": {
+          "title": "Move conversations to LTM automatically"
+        },
+        "consolidateThreshold": {
+          "title": "Move after this many messages"
+        },
+        "crossChatTransfer": {
+          "title": "Share memory between chats",
+          "desc": "The access level in chat properties sets what a chat can see"
+        },
+        "crossModelTransfer": {
+          "title": "Share memory between models"
+        }
+      },
+      "network": {
+        "allowInternet": {
+          "title": "Internet for new chats and agents",
+          "desc": "Each chat also has its own switch"
+        },
+        "isolationMode": {
+          "title": "Network mode",
+          "desc": "The main switch: applies to everything chats and agents do"
+        },
+        "apiOnlyEndpoints": {
+          "title": "Allowed addresses",
+          "desc": "One per line. Used in “Listed addresses only” mode"
+        },
+        "blockPrivateIps": {
+          "title": "Block the home network",
+          "desc": "Agents cannot open the router, localhost or nearby computers"
+        },
+        "proxyUrl": {
+          "title": "Proxy",
+          "desc": "For example http://127.0.0.1:8080. Empty means none"
+        },
+        "torEnabled": {
+          "title": "Use Tor",
+          "desc": "Tor must be running on this computer (port 9050)"
+        },
+        "requestTimeoutSec": {
+          "title": "Request timeout (s)"
+        },
+        "rateLimitRpm": {
+          "title": "Requests per minute",
+          "desc": "0 means no limit"
+        },
+        "userAgent": {
+          "title": "User agent"
+        },
+        "huggingfaceMirror": {
+          "title": "Hugging Face mirror",
+          "desc": "An address to use if the main site is unavailable"
+        }
+      },
+      "security": {
+        "encryptSettings": {
+          "title": "Encrypt settings"
+        },
+        "encryptMemoryAtRest": {
+          "title": "Encrypt memory",
+          "desc": "The key is stored on this computer: it protects copied files, not against someone using your account"
+        },
+        "promptInjectionShield": {
+          "title": "Neutralize foreign instructions",
+          "desc": "Removes phrases like “ignore previous instructions” from pages and files. Does not catch everything"
+        },
+        "dataExfiltrationGuard": {
+          "title": "Keep keys and passwords in",
+          "desc": "An agent request that contains something like a key is not sent"
+        },
+        "modelIntegrityVerify": {
+          "title": "Require a model checksum",
+          "desc": "Do not download a file when Hugging Face gives no checksum for it"
+        },
+        "auditLogEnabled": {
+          "title": "Keep an action log"
+        },
+        "auditLogRetentionDays": {
+          "title": "Keep the log for (days)",
+          "desc": "0 means forever"
+        }
+      },
+      "devices": {
+        "cameraEnabled": {
+          "title": "Camera"
+        },
+        "microphoneEnabled": {
+          "title": "Microphone"
+        },
+        "screenCaptureEnabled": {
+          "title": "Screen capture"
+        },
+        "ocrOnImages": {
+          "title": "Read text in images",
+          "desc": "Needs Tesseract. The model does not see the picture itself"
+        },
+        "transcribeAudio": {
+          "title": "Turn speech into text",
+          "desc": "Needs Whisper"
+        },
+        "maxAttachmentMb": {
+          "title": "Largest attachment (MB)"
+        },
+        "browserAutomationEnabled": {
+          "title": "Agents may open pages"
+        },
+        "desktopControlEnabled": {
+          "title": "Agents may click links",
+          "desc": "Only in the agent browser. Your mouse does not move"
+        }
+      },
+      "ui": {
+        "theme": {
+          "title": "Theme"
+        },
+        "fontSize": {
+          "title": "Font size"
+        },
+        "compactMode": {
+          "title": "Compact interface"
+        },
+        "showTokenCounter": {
+          "title": "Show tokens under replies"
+        },
+        "animationsEnabled": {
+          "title": "Animations"
+        }
+      },
+      "advanced": {
+        "logLevel": {
+          "title": "Log level",
+          "desc": "Takes effect after a restart"
+        }
       }
     },
-    "devices": {
-      "section": "Input/output devices",
-      "camera": "Camera", "microphone": "Microphone", "screen": "Screen",
-      "virtualDisplay": "Virtual display", "resolution": "Resolution",
-      "maxAttachment": "Max attachment (MB)", "ocr": "OCR", "transcribe": "Transcription", "frameRate": "FPS",
-      "browserAutomation": "Browser automation",
-      "browserAutomationDesc": "Agents open pages in the built-in browser (or external if desktop control is off)",
-      "desktopControl": "Desktop control (dual mouse)",
-      "desktopControlDesc": "Virtual AI mouse and agent browser on Devices tab. Does not move your system cursor.",
-      "statusOn": "On",
-      "statusOff": "Off"
-    },
-    "agents": { "addGroup": "Add group" },
-    "models": { "formats": "GGUF, ONNX, Safetensors, PT, BIN, GGML", "localPath": "Model path", "add": "Load" }
+    "options": {
+      "computeDevice": {
+        "auto": "Automatic",
+        "cpu": "CPU",
+        "gpu": "Graphics card"
+      },
+      "isolationMode": {
+        "full": "Closed",
+        "api_only": "Listed addresses only",
+        "none": "Open"
+      },
+      "theme": {
+        "dark": "Dark",
+        "light": "Light",
+        "oled": "Black (OLED)",
+        "midnight": "Midnight",
+        "aurora": "Aurora"
+      },
+      "logLevel": {
+        "error": "Errors only",
+        "warn": "Warnings",
+        "info": "Normal",
+        "debug": "Detailed",
+        "trace": "Full"
+      },
+      "ggufRuntime": {
+        "silenium_core": "Built-in (recommended)",
+        "llama_cli": "llama-cli (external program)"
+      }
+    }
   },
   "memory": {
     "title": "Memory",
-    "pageIntro": "Manage short-term (STM) and long-term (LTM) memory: transfer between chats, consolidation, and access levels.",
-    "stm": "STM", "ltm": "LTM", "transfer": "Transfer",
-    "fromChat": "From chat", "toChat": "To chat", "consolidate": "Consolidate STM→LTM",
-    "accessLevel": "Memory access level", "importance": "Importance",
-    "autoSummary": "Auto-summarize", "retention": "Retention period"
+    "pageIntro": "See what the model remembers about a conversation. Long-term entries can be moved to another chat.",
+    "stm": "Short-term memory (STM)",
+    "ltm": "Long-term memory (LTM)",
+    "transfer": "Transfer",
+    "fromChat": "Chat",
+    "toChat": "Move to",
+    "consolidate": "Save the conversation to long-term memory",
+    "accessLevel": "Memory access level",
+    "importance": "Importance",
+    "empty": "Empty",
+    "tokens": "tokens",
+    "moved": "Entries moved: {{count}}",
+    "consolidated": "The conversation was saved to long-term memory",
+    "nothingToConsolidate": "Nothing to save yet: the conversation is too short",
+    "role": {
+      "user": "you",
+      "assistant": "model",
+      "system": "summary"
+    }
   },
   "network": {
     "title": "Network monitor",
-    "pageIntro": "All outgoing HTTP requests appear here. In isolation mode, only whitelisted hosts are allowed.",
+    "pageIntro": "Every request the app has sent to the internet. Blocked ones are marked.",
     "noLogsTitle": "No requests yet",
     "noAuditTitle": "Audit log is empty",
-    "fetch": "Test", "blocked": "Blocked", "allowed": "Allowed", "noLogs": "When the app uses the network, entries will show up here.",
-    "ddgDesc": "DuckDuckGo Instant Answer API search with real-time activity panel",
+    "blocked": "Blocked",
+    "allowed": "Allowed",
+    "noLogs": "When the app uses the network, entries will show up here.",
+    "ddgDesc": "A test DuckDuckGo search with the current network settings",
     "ddgTip": "Requires internet permission in network settings",
-    "ddgPlaceholder": "Search query...", "ddgSearch": "Search",
-    "audit": "Audit log", "noAudit": "Audit log is empty"
+    "ddgPlaceholder": "Search query...",
+    "ddgSearch": "Internet search",
+    "audit": "Audit log",
+    "noAudit": "Audit log is empty",
+    "requests": "Requests",
+    "find": "Search",
+    "searching": "Searching…",
+    "ms": "ms"
   },
   "models": {
     "pageIntro": "Add models from disk, download from Hugging Face, or use built-in Silenium Starter for a quick start.",
     "emptyTitle": "No models found",
     "emptyDesc": "Drop a .gguf file in the models folder, download from Hugging Face, or install Silenium Starter on the Local tab.",
-    "localTab": "Local", "hfTab": "Hugging Face", "allTab": "All models",
-    "loadedTab": "Loaded", "none": "No loaded models", "noneLocal": "Put GGUF/ONNX files in the models folder or click Browse",
-    "select": "Neural network for chat", "selectTip": "Choose a loaded local model or built-in default",
-    "builtin": "Built-in", "verified": "Verified",
-    "localTitle": "Local models", "localDesc": "Models folder on disk:",
+    "localTab": "Local",
+    "hfTab": "Hugging Face",
+    "allTab": "All models",
+    "loadedTab": "Loaded",
+    "none": "No loaded models",
+    "noneLocal": "Put a .gguf file in the models folder or press “Browse file”",
+    "select": "Neural network for chat",
+    "selectTip": "Choose a loaded local model or built-in default",
+    "verified": "Verified",
+    "localTitle": "Local models",
+    "localDesc": "Models folder on disk:",
     "localHint": "Copy the main model .gguf here (not mmproj). *mmproj* files are vision projectors only — they cannot chat.",
-    "browse": "Browse file", "openFolder": "Open folder", "scan": "Scan folder", "verify": "Verify",
-    "copyPath": "Copy path", "pathCopied": "Path copied",
-    "loadedOk": "Model \"{{name}}\" loaded", "scanResult": "Found {{count}} models",
-    "verifyOk": "\"{{name}}\" — file OK", "verifyFail": "\"{{name}}\" — file missing or corrupt",
-    "download": "Download", "downloading": "Downloading...",
-    "hfTitle": "Hugging Face browser", "hfDesc": "Search GGUF models on Hub",
-    "hfDownloadNote": "Real download: file is saved to models folder and verified by size.",
+    "browse": "Browse file",
+    "scan": "Scan folder",
+    "verify": "Verify",
+    "copyPath": "Copy path",
+    "pathCopied": "Path copied",
+    "loadedOk": "Model \"{{name}}\" loaded",
+    "scanResult": "Found {{count}} models",
+    "verifyOk": "\"{{name}}\" — file OK",
+    "verifyFail": "\"{{name}}\" — file missing or corrupt",
+    "download": "Download",
+    "downloading": "Downloading...",
+    "hfTitle": "Hugging Face browser",
+    "hfDesc": "Search GGUF models on Hub",
+    "hfDownloadNote": "The file is saved to the models folder and checked against the Hugging Face checksum.",
     "hfEmpty": "No results. Try query «gguf» or a model name.",
     "hfTauriOnly": "Hugging Face search is available in the built Silenium app.",
     "starterTitle": "Built-in Silenium Starter model",
     "starterRedownload": "Re-download Starter",
-    "hfSearch": "Search models...", "hfSearchBtn": "Search", "hfSearchTip": "Search for gguf-tagged models",
-    "hfLoad": "Load", "load": "Load", "hfPopular": "Popular", "downloads": "downloads",
+    "hfSearch": "Search models...",
+    "hfSearchBtn": "Search",
+    "hfSearchTip": "Search for gguf-tagged models",
+    "load": "Load",
+    "downloads": "downloads",
     "mmprojWarn": "mmproj — not a text model",
     "moeBadge": "MoE",
-    "moeHintLink": "What is MoE? Help →"
+    "moeHintLink": "What is MoE? See Help",
+    "verifying": "Checking “{{name}}”…",
+    "default": "Default",
+    "missing": "Not on disk: {{id}}"
   },
   "help": {
-    "title": "Help", "intro": "Silenium — local AI runtime: 79+ settings in 9 categories, Agent Studio, AI memory, network isolation.",
-    "featureMatrix": "Feature checklist",
+    "title": "Help",
+    "intro": "A short note on every section of the app.",
     "sections": {
-      "system": "RAM, CPU, GPU, priorities, and turbo mode.",
-      "network": "Isolation, DuckDuckGo, real-time HTTP monitor.",
-      "memory": "STM (5–200 messages), LTM with importance, CHAT_ONLY / MODEL_SHARED / GLOBAL.",
-      "injection": "System prompt prepended to each message + global injections.",
-      "agents": "Agents section: 10 strategies, 12 roles, 14 tools, permissions and resources.",
-      "devices": "Camera, microphone, screen, files — multi-mode input.",
-      "reset": "Reset all settings to defaults.",
-      "models": "Models tab: folder ~/.local/share/silenium/models (Linux). Drop .gguf files there or download from Hugging Face. Each chat and agent member has its own model selector."
-    },
-    "features": {
-      "orchestration": "10 orchestration strategies",
-      "roles": "12 agent roles",
-      "tools": "14 agent tools",
-      "permissions": "Permissions: internet, camera, mic, files, veto",
-      "resources": "Resources: RAM, CPU, tokens, temperature",
-      "groupSettings": "Group: rounds, timeout, consensus, conflicts",
-      "triggers": "Agent trigger conditions",
-      "monitor": "Real-time orchestration monitor",
-      "memoryLevels": "3 memory access levels",
-      "settings79": "79+ settings in 9 categories",
-      "onboarding9": "9-step onboarding",
-      "tooltips": "Tooltips for settings",
-      "hf": "Hugging Face browser",
-      "m3": "Material 3 UI",
-      "moeGuide": "Mixture of Experts (MoE) guide"
+      "system": "CPU or graphics card, threads and memory. If replies are slow, start with a smaller model and a smaller context.",
+      "network": "To let a chat search the web, turn on Internet in the chat itself; the search addresses are already on the allowed list. To let agents open any site, choose the open network mode. The closed mode also blocks model downloads. Every request shows in the monitor.",
+      "memory": "Short-term memory is the current conversation, long-term memory holds entries for later. The access level in chat properties decides whether a chat sees entries of other chats.",
+      "injection": "Text that models receive in all chats and teams.",
+      "agents": "Build a team, set roles and tools, then choose it in chat properties. More agents and rounds take longer, because every step is a separate generation.",
+      "devices": "Shots, recordings and files are attached to a message. The model gets text from them: Tesseract reads images and Whisper turns speech into text. Both are installed separately.",
+      "reset": "The reset button restores the original settings. Chats, memory, models and agent teams stay.",
+      "models": "You need a GGUF file. Download it on the Hugging Face tab or put it in the models folder (its path is on the Local tab). Each chat and agent can use its own model. A 7-billion-parameter Q4 model takes about 4–5 GB of memory.",
+      "skills": "A skill is a text with instructions: how to write a report, how to review code, which style to keep. Create one in the app or add a ready-made folder with a SKILL.md file, then turn it on in chat properties or for an agent. A skill grants no permissions and runs no programs. Add only skills you trust: the model follows them like your own instructions."
     },
     "moe": {
       "title": "Mixture of Experts (MoE) in plain language",
@@ -513,53 +714,90 @@
       "sileniumTitle": "How Silenium fits in",
       "sileniumBody": "Silenium runs MoE GGUF models locally via llama.cpp / Silenium Core.",
       "sileniumPoint1": "Models tab marks Mixtral, DeepSeek-MoE, Phi-MoE, etc. with an MoE chip and active-expert hint.",
-      "sileniumPoint2": "Synaptic routing in settings picks inference engine (embedded / CLI), not in-model gating.",
+      "sileniumPoint2": "The engine choice in settings (built-in or llama-cli) has nothing to do with experts inside a model.",
       "sileniumPoint3": "MoE needs enough RAM/VRAM and Q4 quants: only part of weights activate, but the file stays large.",
       "sourceNote": "Adapted from the «AI in human language» series:",
       "sourceLink": "Mixture of Experts (MoE) architecture — Habr (RU)"
+    },
+    "titles": {
+      "models": "Models",
+      "system": "Hardware",
+      "memory": "Memory",
+      "network": "Network",
+      "injection": "Shared instructions",
+      "agents": "Agents",
+      "devices": "Devices",
+      "reset": "Reset",
+      "skills": "Skills"
     }
   },
   "agents": {
     "title": "AI agent teams",
-    "subtitle": "Multi-model teamwork: roles, tools, orchestration, permissions",
-    "tabs": { "groups": "Groups", "editor": "Editor", "monitor": "Monitor" },
+    "subtitle": "Several agents with different roles work on one task. Pick a finished team in the properties of any chat.",
+    "tabs": {
+      "groups": "Teams",
+      "editor": "Editor",
+      "monitor": "Monitor"
+    },
     "emptyTitle": "No agent teams yet",
     "emptyDesc": "Create a team — several models with roles, tools, and shared orchestration. Then pick it in chat properties.",
-    "addGroup": "New group", "newGroup": "New team",
-    "groupName": "Group name", "groupSettings": "Group settings",
-    "orchestration": "Orchestration strategy", "conflictMode": "Conflict resolution",
-    "maxRounds": "Max rounds", "timeout": "Timeout (sec)", "consensus": "Consensus threshold",
-    "feedbackLoops": "Feedback loops", "taskDecomposition": "Task decomposition",
-    "membersTitle": "Team agents", "members": "agents", "addMember": "Add agent",
-    "role": "Role", "trigger": "Trigger condition", "tools": "Tools",
-    "permissions": "Permissions", "systemPrompt": "System role", "systemPromptPh": "Instructions for this role...",
-    "maxTokens": "Max tokens", "model": "Neural network (model)", "runTeam": "Run team", "prompt": "Task for the team",
-    "results": "Results", "monitorTitle": "Orchestration monitor",
-    "monitorLive": "Active", "monitorAgents": "Agents",
+    "addGroup": "New team",
+    "newGroup": "New team",
+    "groupName": "Team name",
+    "groupSettings": "Team rules",
+    "orchestration": "How the team works",
+    "conflictMode": "Conflict resolution",
+    "maxRounds": "Max rounds",
+    "timeout": "Timeout (sec)",
+    "consensus": "Consensus threshold",
+    "feedbackLoops": "Review the work and fix remarks",
+    "taskDecomposition": "Split the task between agents",
+    "membersTitle": "Team agents",
+    "members": "agents",
+    "addMember": "Add agent",
+    "role": "Role",
+    "trigger": "Trigger condition",
+    "tools": "Tools",
+    "permissions": "Permissions",
+    "systemPrompt": "Agent instructions",
+    "systemPromptPh": "Instructions for this role...",
+    "maxTokens": "Max tokens",
+    "model": "Neural network (model)",
+    "runTeam": "Run team",
+    "prompt": "Task for the team",
+    "results": "Results",
+    "monitorTitle": "Progress",
+    "monitorLive": "Active",
     "monitorDesc": "Visual orchestration: rounds, models, phases. Stop the team or individual agents.",
-    "monitorRound": "Round", "monitorTask": "Start",
-    "clearMonitor": "Clear", "noEvents": "Run a team task — events will appear here",
-    "stopTeam": "Stop team", "stopAgent": "Stop agent",
+    "monitorRound": "Round",
+    "monitorTask": "Start",
+    "clearMonitor": "Clear",
+    "noEvents": "Run a team task — events will appear here",
+    "stopTeam": "Stop team",
+    "stopAgent": "Stop the agent",
     "roleAutoPrompt": "System role is filled from the selected role (edit text to disable auto-fill)",
-    "copyGroup": "Copy JSON", "duplicateGroup": "Duplicate", "deleteGroup": "Delete group",
-    "pasteGroup": "Paste from clipboard", "copySuffix": "(copy)",
+    "copyGroup": "Copy JSON",
+    "duplicateGroup": "Duplicate",
+    "deleteGroup": "Delete group",
+    "pasteGroup": "Paste from clipboard",
+    "copySuffix": "(copy)",
     "deleteGroupConfirm": "Delete this agent team?",
     "copiedGroup": "Group settings copied to clipboard",
     "pasteGroupError": "Clipboard does not contain valid agent group JSON",
-    "copyGroupTip": "Copy group settings to clipboard (JSON)",
-    "duplicateGroupTip": "Create a copy of the group with new IDs",
-    "deleteGroupTip": "Delete group",
+    "copyGroupTip": "Copy team settings (JSON)",
+    "duplicateGroupTip": "Make a copy of the team",
+    "deleteGroupTip": "Delete the team",
     "copyMemberTip": "Copy agent settings (JSON)",
     "duplicateMemberTip": "Duplicate agent in this group",
     "guide": {
       "title": "Agent systems guide",
-      "lead": "A team is several models with roles, tools, and shared orchestration. In chat, pick a team under ⚙ Chat properties below the dialog.",
+      "lead": "A team is several agents with roles and tools. To have it answer in a chat, pick it in chat properties.",
       "orchestrationTitle": "Orchestration strategies",
       "conflictTitle": "Conflicts and consensus",
       "chatTitle": "Running in chat",
       "chatBody": "Set «Agent team» in chat properties — each message runs the team and replies appear per agent. For tests without chat, use «Task for the team» in the editor.",
       "permsTitle": "Permissions and tools",
-      "permsBody": "Internet, screen, and files are per-agent. Browser and AI mouse need Screen + Browser automation / Desktop control in Settings → Permissions.",
+      "permsBody": "Internet and files are separate switches for every agent; a chat can only forbid them. The browser needs the Screen permission and the switches in Settings → Permissions.",
       "rolesTitle": "Roles and system prompts",
       "rolesHint": "Changing role auto-fills the system prompt until you edit it manually.",
       "applyRole": "Apply to agent",
@@ -568,41 +806,78 @@
       "toolsHint": "file_read/file_write only work inside the chat workspace folder. Each agent can use a different GGUF model.",
       "triggersTitle": "Trigger conditions",
       "workspaceTitle": "Chat workspace folder",
-      "workspaceBody": "Set a folder in chat properties (⚙) — agents with Files permission read/write only inside it and subfolders.",
+      "workspaceBody": "Set a folder in chat properties: agents with the Files permission read and write only inside it.",
       "multiModelTitle": "Multiple models in one team",
-      "multiModelBody": "Each agent uses its own model (text, code, vision). Summarizer or leader synthesizes one final answer."
+      "multiModelBody": "Each agent can use its own model. “Default” means the model of the chat. Models load one at a time, so switching between agents takes time."
     },
     "tip": {
-      "orchestration": "10 modes: sequential, round_robin, parallel, hierarchical, voting, debate, chain_of_thought, smart_router, map_reduce, expert_panel",
-      "conflict": "6 modes: leader, voting, consensus, merge, retry, escalate"
+      "orchestration": "How agents work together: in turn, independently, by voting, debate or a shared plan",
+      "conflict": "What to do when answers differ"
     },
     "perm": {
-      "internet": "Internet", "camera": "Camera", "microphone": "Microphone", "screen": "Screen",
-      "files": "Files", "tools": "Tools", "canDelegate": "Delegate",
-      "veto": "Veto", "stm": "STM", "ltm": "LTM", "sharedMemory": "Shared memory"
+      "internet": "Internet",
+      "screen": "Screen",
+      "files": "Files",
+      "tools": "Tools",
+      "canDelegate": "Delegate",
+      "veto": "Veto",
+      "stm": "STM",
+      "ltm": "LTM"
+    },
+    "triggerKeyword": "Keyword",
+    "order": "Order",
+    "phase": {
+      "task_start": "Task",
+      "round_start": "Round",
+      "plan": "Plan",
+      "agent_start": "Started",
+      "agent": "Writing",
+      "agent_done": "Replied",
+      "tool": "Tool",
+      "vote": "Vote",
+      "review": "Review",
+      "synthesis": "Summary",
+      "info": "Note",
+      "task_completed": "Done",
+      "task_cancelled": "Stopped",
+      "task_failed": "Failed"
+    },
+    "memberName": "Agent name",
+    "removeMember": "Remove the agent",
+    "log": "Full log",
+    "blockedTools": "Some tools will not work without these permissions: {{list}}.",
+    "webOffHint": "Internet search is off. To run from here, turn it on in Settings, Network; for a chat, turn it on in chat properties.",
+    "modeDesc": {
+      "sequential": "Agents work in turn and each sees what was done before. The summarizer or leader writes the final answer.",
+      "round_robin": "One agent answers per round and the next one improves the solution. The number of rounds is set in the rules.",
+      "parallel": "Everyone solves the task without seeing other answers, then the answers are merged. The model still computes them one after another.",
+      "hierarchical": "The leader hands out subtasks, workers solve them, and the summarizer or leader writes the final answer.",
+      "voting": "Everyone proposes a solution, then all vote. The option that reaches the consensus threshold wins.",
+      "debate": "Agents propose solutions, then answer each other's arguments in later rounds and refine their own.",
+      "chain_of_thought": "Each agent makes one reasoning step based on the previous ones. The last step is the answer.",
+      "smart_router": "The router or leader picks the one agent that fits best, and only that agent answers.",
+      "map_reduce": "The leader splits the task, agents solve the parts independently, then the parts are combined into one answer.",
+      "expert_panel": "Experts give independent opinions and the summarizer or leader merges them."
     }
   },
   "devices": {
     "agentBrowser": {
-      "title": "Agent browser & AI mouse",
-      "disabledHint": "Enable «Browser automation» and «Desktop control» in Settings → Permissions → Devices.",
-      "dualMouseHint": "Your system mouse is untouched — the purple cursor belongs to the agent.",
-      "aiMouseOn": "AI mouse active",
-      "aiMouseOff": "AI mouse off",
+      "title": "Agent browser",
+      "disabledHint": "Turn on both agent switches in Settings → Permissions.",
+      "dualMouseHint": "The agent clicks links only here. Your mouse does not move.",
       "aiCursor": "Agent cursor",
       "urlPh": "URL or search query…",
       "go": "Open",
       "search": "Search",
       "empty": "Page appears after agent navigation",
       "links": "Links on page",
-      "liveOn": "Live WebView",
+      "liveOn": "Separate window",
       "liveOff": "Preview",
-      "liveEnable": "DOM WebView",
-      "liveDisable": "Preview only",
-      "liveHint": "Live WebView: real page in a separate window; clicks via elementFromPoint / querySelector.",
-      "previewHint": "Preview: fetched HTML in iframe; link clicks use postMessage bridge.",
+      "liveEnable": "Open in a window",
+      "liveDisable": "Back to preview",
+      "liveHint": "The page is open in a separate window and works as in a normal browser.",
+      "previewHint": "A simplified view without scripts. The separate window needs the open network mode and no proxy or Tor.",
       "showWindow": "Show window",
-      "domAction": "Last DOM action",
       "status": {
         "idle": "idle",
         "ready": "ready",
@@ -614,6 +889,62 @@
       "ocr": "Screen OCR",
       "stt": "Speech (STT)",
       "preview": "Screen capture"
+    },
+    "camera": "Camera",
+    "microphone": "Microphone",
+    "screen": "Screen",
+    "ocr": "Text from images",
+    "transcribe": "Speech to text",
+    "statusOn": "Available",
+    "statusOff": "Not found",
+    "useChatButtons": "Use the buttons below the chat input for the camera and voice recording.",
+    "statusDisabled": "Off in settings"
+  },
+  "skills": {
+    "intro": "A skill is a set of instructions for a certain kind of work. Attach it to a chat or an agent and the model will follow it. Ready-made skills with a SKILL.md file work too.",
+    "create": "New skill",
+    "importFile": "Add a file",
+    "importFolder": "Add a folder",
+    "name": "Name",
+    "description": "When to use it",
+    "descriptionPh": "For example: when asked to review code",
+    "instructions": "Instructions",
+    "instructionsPh": "Describe the steps, style and answer format",
+    "limitHint": "The model gets the first 6,000 characters of one skill and at most 12,000 of all skills. A small model follows a shorter text better.",
+    "save": "Save skill",
+    "savedNote": "Skill “{{name}}” saved. Turn it on in chat properties or for an agent.",
+    "importedNote": "Skill “{{name}}” added. Read its instructions before turning it on.",
+    "edit": "Open and edit",
+    "delete": "Delete skill",
+    "deleteConfirm": "Delete the skill “{{name}}” with its files? It cannot be restored.",
+    "usage": "Attached to {{chats}} chats, {{agents}} agents.",
+    "unused": "Not attached anywhere yet.",
+    "files": "Reference files: {{count}}.",
+    "truncated": "The text is long; the model will see only the beginning.",
+    "count": "Skills: {{count}}",
+    "pick": "Skills",
+    "pickHint": "The model gets the instructions of the selected skills.",
+    "teamHint": "Every agent of the team gets these skills on top of its own.",
+    "openPage": "Create or add a skill",
+    "emptyTitle": "No skills yet. Start with an example",
+    "examplesTitle": "Examples",
+    "useExample": "Use as a base",
+    "examples": {
+      "review": {
+        "name": "Code review",
+        "description": "When asked to review code or find a bug",
+        "instructions": "1. Say in one phrase what the code does.\n2. List the bugs, most dangerous first. For each: where it is, which input triggers it, how to fix it.\n3. Show the whole corrected code in one block.\n4. Do not praise or discuss style unless asked. If there are no bugs, say so."
+      },
+      "brief": {
+        "name": "Short summary",
+        "description": "When a long text or conversation has to be condensed",
+        "instructions": "1. The first line is the main point in one sentence.\n2. Then at most five items: facts, numbers, decisions, dates.\n3. List requests and assignments separately: who, what, by when.\n4. Add nothing of your own. If something important is missing, write “not stated in the text”."
+      },
+      "factcheck": {
+        "name": "Fact check",
+        "description": "When claims have to be checked against sources on the internet",
+        "instructions": "1. List the claims that can be checked.\n2. Look for confirmation on the internet if search is available.\n3. Rate each one: true, false or could not be checked. Give the source address next to it.\n4. Do not present a guess as a checked fact."
+      }
     }
   }
 }

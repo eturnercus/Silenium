@@ -12,13 +12,18 @@ const TEMPLATE_MARKERS: &[&str] = &[
     "<|begin_of_text|>",
     "<|im",
     "<|redacted",
-    "<s>",
-    "</s>",
+    "<|start_header_id|>",
+    "<|end_header_id|>",
+    "<|end|>",
+    "<|user|>",
+    "<|assistant|>",
+    "<|system|>",
+    "<start_of_turn>",
+    "<end_of_turn>",
     "[INST]",
     "[/INST]",
     "<<SYS>>",
     "<</SYS>>",
-    "<|",
 ];
 
 const ROLE_LEAK_MARKERS: &[&str] = &[
@@ -26,10 +31,6 @@ const ROLE_LEAK_MARKERS: &[&str] = &[
     "\nassistant:",
     "\nUser:",
     "\nAssistant:",
-    "\nsystem:",
-    "\nSystem:",
-    "\nОтвет:",
-    "\nВопрос:",
 ];
 
 /// Bracketed innovation/injection tags that small models often echo from the system prompt.
@@ -74,28 +75,20 @@ pub fn truncate_at_template_leak(text: &str) -> String {
     text[..cut].trim().to_string()
 }
 
-/// Detect runaway loops where the model repeats the same phrase many times.
+/// Detect runaway loops: the text ends with the same meaningful phrase four times in a row.
+/// Separators, tables and similar code lines are not loops.
 pub fn detect_repetition_loop(text: &str) -> bool {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() < 40 {
-        return false;
-    }
-    let start = chars.len().saturating_sub(250);
-    let tail: String = chars[start..].iter().collect();
-    for len in (8usize..=36).rev() {
-        if tail.chars().count() < len * 3 {
-            continue;
-        }
-        let sample: String = tail.chars().rev().take(len).collect::<Vec<_>>().into_iter().rev().collect();
-        let sample = sample.trim();
-        if sample.chars().count() < 6 {
-            continue;
-        }
-        if tail.matches(sample).count() >= 3 {
-            return true;
-        }
-    }
-    false
+    const REPEATS: usize = 4;
+    let mut tail: Vec<char> = text.trim_end().chars().rev().take(400).collect();
+    tail.reverse();
+    (8..=tail.len() / REPEATS).any(|len| {
+        let unit = &tail[tail.len() - len..];
+        let mut letters: Vec<char> = unit.iter().copied().filter(|c| c.is_alphabetic()).collect();
+        letters.sort_unstable();
+        letters.dedup();
+        letters.len() >= 4
+            && (2..=REPEATS).all(|n| &tail[tail.len() - len * n..tail.len() - len * (n - 1)] == unit)
+    })
 }
 
 pub fn generation_should_stop(text: &str) -> bool {
@@ -149,14 +142,13 @@ pub fn sanitize_llm_output(text: &str) -> String {
 }
 
 /// Sanitize a streaming buffer and return only the new safe suffix for the UI.
+/// The second value is what the UI has now; it never moves back.
 pub fn stream_delta_since(prev_sanitized: &str, accumulated_raw: &str) -> (String, String) {
     let sanitized = sanitize_llm_output(accumulated_raw);
-    let delta = if sanitized.len() > prev_sanitized.len() {
-        sanitized[prev_sanitized.len()..].to_string()
-    } else {
-        String::new()
-    };
-    (delta, sanitized)
+    match sanitized.strip_prefix(prev_sanitized) {
+        Some(delta) => (delta.to_string(), sanitized),
+        None => (String::new(), prev_sanitized.to_string()),
+    }
 }
 
 #[cfg(test)]
@@ -201,6 +193,19 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_text_is_not_cut() {
+        for text in [
+            "Дано: x = 2.\nРешение: 2 + 3.\nОтвет: 5",
+            "let f = g <| x",
+            "<s>старая цена</s> новая цена",
+            "```yaml\nsystem: linux\n```",
+        ] {
+            assert_eq!(sanitize_llm_output(text), text);
+            assert!(!generation_should_stop(text), "{text}");
+        }
+    }
+
+    #[test]
     fn detects_repetition_loop() {
         let phrase = "Вариант 1: 1 яблоко = 1000 грамм. ";
         let raw = phrase.repeat(5);
@@ -228,5 +233,31 @@ mod tests {
         let s = sanitize_llm_output(raw);
         assert_eq!(s, "Test:");
         assert!(is_innovation_artifact(raw));
+    }
+
+    #[test]
+    fn separators_and_similar_code_are_not_loops() {
+        assert!(!detect_repetition_loop(&"-".repeat(120)));
+        assert!(!detect_repetition_loop(&"| --- | --- |\n".repeat(8)));
+        assert!(!detect_repetition_loop(
+            "let a = parse(x);\nlet b = parse(x);\nlet c = parse(x);\nlet d = parse(x);"
+        ));
+    }
+
+    #[test]
+    fn answer_headings_are_kept() {
+        assert_eq!(sanitize_llm_output("Разбор.\nОтвет: 42"), "Разбор.\nОтвет: 42");
+    }
+
+    #[test]
+    fn stream_deltas_rebuild_final_text_without_panics() {
+        let raw = "Привет, <мир>!\n\n\nКод: a < b — да. 🙂";
+        let (mut shown, mut out) = (String::new(), String::new());
+        for (i, c) in raw.char_indices() {
+            let (d, s) = stream_delta_since(&shown, &raw[..i + c.len_utf8()]);
+            out.push_str(&d);
+            shown = s;
+        }
+        assert_eq!(out, sanitize_llm_output(raw));
     }
 }

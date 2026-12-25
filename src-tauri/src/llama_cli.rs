@@ -1,7 +1,38 @@
-use std::io::{BufRead, BufReader, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::thread;
+use std::time::{Duration, Instant};
+
+static CLOSING: AtomicBool = AtomicBool::new(false);
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
+
+/// Счётчик работающих процессов модели.
+struct Running;
+
+impl Running {
+    fn new() -> Self {
+        RUNNING.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Перед выходом из программы: процесс модели и файл с запросом не должны остаться после неё.
+pub fn shutdown() {
+    CLOSING.store(true, Ordering::SeqCst);
+    let start = Instant::now();
+    while RUNNING.load(Ordering::SeqCst) > 0 && start.elapsed() < Duration::from_secs(3) {
+        thread::sleep(Duration::from_millis(20));
+    }
+}
 
 pub struct LlamaCliConfig {
     pub model_path: String,
@@ -11,114 +42,67 @@ pub struct LlamaCliConfig {
     pub top_p: f32,
     pub top_k: u32,
     pub repeat_penalty: f32,
+    pub seed: i64,
     pub n_ctx: u32,
+    pub batch_size: u32,
     pub threads: u32,
     pub gpu_layers: u32,
     pub mlock: bool,
     pub mmap: bool,
+    pub kv_offload: bool,
 }
 
 pub struct LlamaCliRunner;
 
 impl LlamaCliRunner {
-    pub fn find_binary() -> Option<PathBuf> {
-        if let Some(p) = crate::llama_runtime::resolve_cli_binary() {
-            return Some(p);
-        }
-        let mut candidates: Vec<PathBuf> = Vec::new();
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                candidates.push(dir.join("llama").join("llama-cli.exe"));
-                candidates.push(dir.join("llama").join("llama-cli"));
-                candidates.push(dir.join("llama-cli.exe"));
-                candidates.push(dir.join("llama-cli"));
-                candidates.push(dir.join("resources").join("llama").join("llama-cli.exe"));
-                candidates.push(dir.join("resources").join("llama").join("llama-cli"));
-                if let Some(parent) = dir.parent() {
-                    candidates.push(parent.join("llama").join("llama-cli.exe"));
-                    candidates.push(parent.join("resources").join("llama").join("llama-cli.exe"));
-                }
-            }
-        }
-        if let Ok(cwd) = std::env::current_dir() {
-            candidates.push(cwd.join("src-tauri").join("bin").join("llama").join("llama-cli.exe"));
-            candidates.push(cwd.join("bin").join("llama").join("llama-cli.exe"));
-        }
-        candidates.into_iter().find(|p| p.is_file())
-    }
-
-    fn build_command(bin: &Path, cfg: &LlamaCliConfig) -> Result<Command, String> {
-        if cfg.model_path.to_lowercase().contains("mmproj") {
-            return Err(
-                "Файл mmproj — проектор для изображений, не языковая модель. Выберите основной .gguf."
-                    .to_string(),
-            );
-        }
-        if !Path::new(&cfg.model_path).exists() {
-            return Err(format!("Файл модели не найден: {}", cfg.model_path));
-        }
-
-        let ngl = if cfg.gpu_layers > 0 {
-            cfg.gpu_layers.to_string()
-        } else {
-            "0".into()
-        };
-
+    fn build_command(bin: &Path, cfg: &LlamaCliConfig, prompt_file: &Path) -> Command {
         let mut cmd = Command::new(bin);
-        cmd.arg("-m")
-            .arg(&cfg.model_path)
-            .arg("-p")
-            .arg(&cfg.prompt)
-            .arg("-n")
-            .arg(cfg.max_tokens.to_string())
-            .arg("-c")
-            .arg(cfg.n_ctx.to_string())
-            .arg("-t")
-            .arg(cfg.threads.max(1).to_string())
-            .arg("--temp")
-            .arg(format!("{:.2}", cfg.temperature.clamp(0.0, 2.0)))
-            .arg("--top-p")
-            .arg(format!("{:.2}", cfg.top_p.clamp(0.0, 1.0)))
-            .arg("--top-k")
-            .arg(cfg.top_k.to_string())
-            .arg("--repeat-penalty")
-            .arg(format!("{:.2}", cfg.repeat_penalty.clamp(1.0, 2.0)))
-            .arg("-ngl")
-            .arg(ngl)
-            .arg("--no-display-prompt")
-            .arg("--simple-io")
-            .arg("--log-disable");
-
+        // Запрос идёт файлом: длина командной строки Windows ограничена 32 КБ.
+        cmd.arg("-m").arg(&cfg.model_path).arg("-f").arg(prompt_file);
+        for (flag, value) in [
+            ("-n", cfg.max_tokens.to_string()),
+            ("-c", cfg.n_ctx.to_string()),
+            ("-b", cfg.batch_size.to_string()),
+            ("-t", cfg.threads.max(1).to_string()),
+            ("--temp", format!("{:.2}", cfg.temperature.clamp(0.0, 2.0))),
+            ("--top-p", format!("{:.2}", cfg.top_p.clamp(0.0, 1.0))),
+            ("--top-k", cfg.top_k.to_string()),
+            ("--repeat-penalty", format!("{:.2}", cfg.repeat_penalty.clamp(1.0, 2.0))),
+            ("--seed", cfg.seed.max(-1).to_string()),
+            ("-ngl", cfg.gpu_layers.to_string()),
+        ] {
+            cmd.arg(flag).arg(value);
+        }
+        cmd.args(["--no-display-prompt", "--simple-io", "--no-escape", "-no-cnv"]);
         if cfg.mlock {
             cmd.arg("--mlock");
-        } else {
-            cmd.arg("--no-mlock");
         }
-        if cfg.mmap {
-            cmd.arg("--mmap");
-        } else {
+        if !cfg.mmap {
             cmd.arg("--no-mmap");
         }
-        Ok(cmd)
+        if !cfg.kv_offload {
+            cmd.arg("--no-kv-offload");
+        }
+        cmd
     }
 
-    pub fn generate(cfg: &LlamaCliConfig) -> Result<String, String> {
-        Self::generate_with_callback(cfg, None, None)
-    }
-
-    pub fn generate_with_callback(
+    /// Возвращает текст и признак остановки пользователем.
+    pub fn generate(
         cfg: &LlamaCliConfig,
         mut on_delta: Option<&mut dyn FnMut(&str)>,
-        cancel: Option<&std::sync::atomic::AtomicBool>,
-    ) -> Result<String, String> {
-        let bin = Self::find_binary().ok_or_else(|| {
-            "llama-cli не найден. Запустите scripts\\download-llama-win.ps1 или соберите с LLVM/MSVC."
-                .to_string()
-        })?;
-
-        let mut cmd = Self::build_command(&bin, cfg)?;
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-
+        cancel: Option<&AtomicBool>,
+    ) -> Result<(String, bool), String> {
+        let bin = crate::llama_runtime::resolve_cli_binary()
+            .ok_or("программа не установлена (Настройки → Модель → «Установить llama-cli»)")?;
+        if !Path::new(&cfg.model_path).exists() {
+            return Err(format!("файл модели не найден: {}", cfg.model_path));
+        }
+        let _running = Running::new();
+        let prompt_file = TempFile::create(&cfg.prompt)?;
+        let mut cmd = Self::build_command(&bin, cfg, &prompt_file.0);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -128,78 +112,109 @@ impl LlamaCliRunner {
 
         let mut child = cmd
             .spawn()
-            .map_err(|e| format!("Не удалось запустить {}: {e}", bin.display()))?;
+            .map_err(|e| format!("не удалось запустить {}: {e}", bin.display()))?;
+        let mut stdout = child.stdout.take().ok_or("нет stdout")?;
+        let mut stderr = child.stderr.take().ok_or("нет stderr")?;
 
-        let pid = child.id();
-
-        let stderr = child.stderr.take();
-        if let Some(err_pipe) = stderr {
-            thread::spawn(move || {
-                let mut reader = BufReader::new(err_pipe);
-                let mut line = String::new();
-                while reader.read_line(&mut line).unwrap_or(0) > 0 {
-                    line.clear();
-                }
-            });
-        }
-
-        let mut full = String::new();
-        let mut stream_sanitized = String::new();
-        if let Some(stdout) = child.stdout.take() {
-            let mut reader = BufReader::new(stdout);
-            let mut buf = [0u8; 128];
-            loop {
-                if cancel.is_some_and(|f| f.load(std::sync::atomic::Ordering::SeqCst)) {
-                    let _ = child.kill();
-                    return Err("Генерация остановлена пользователем".into());
-                }
-                match reader.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        let chunk = String::from_utf8_lossy(&buf[..n]);
-                        full.push_str(&chunk);
-                        if crate::llm_sanitize::generation_should_stop(&full) {
-                            break;
-                        }
-                        let (delta, sanitized) =
-                            crate::llm_sanitize::stream_delta_since(&stream_sanitized, &full);
-                        stream_sanitized = sanitized;
-                        if let Some(cb) = on_delta.as_mut() {
-                            if !delta.is_empty() {
-                                cb(&delta);
-                            }
-                        }
-                    }
-                    Err(e) => return Err(format!("Ошибка чтения stdout llama-cli: {e}")),
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = stdout.read(&mut buf) {
+                if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
+                    break;
                 }
             }
-        }
+        });
+        let errors = thread::spawn(move || {
+            let mut all = Vec::new();
+            let _ = stderr.read_to_end(&mut all);
+            String::from_utf8_lossy(&all).into_owned()
+        });
 
-        if cancel.is_some_and(|f| f.load(std::sync::atomic::Ordering::SeqCst)) {
+        let mut bytes: Vec<u8> = Vec::new();
+        let mut shown = String::new();
+        let (mut cancelled, mut stopped_early) = (false, false);
+        loop {
+            // Остановка срабатывает и тогда, когда модель ещё ничего не выдала.
+            if CLOSING.load(Ordering::SeqCst) || cancel.is_some_and(|f| f.load(Ordering::SeqCst)) {
+                cancelled = true;
+                break;
+            }
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(chunk) => {
+                    bytes.extend(chunk);
+                    let full = valid_utf8_prefix(&bytes);
+                    if crate::llm_sanitize::generation_should_stop(full) {
+                        stopped_early = true;
+                        break;
+                    }
+                    let (delta, now) =
+                        crate::llm_sanitize::stream_delta_since(&shown, strip_end_mark(full));
+                    shown = now;
+                    if let Some(cb) = on_delta.as_mut().filter(|_| !delta.is_empty()) {
+                        cb(&delta);
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        if cancelled || stopped_early {
             let _ = child.kill();
-            return Err("Генерация остановлена пользователем".into());
         }
-
-        let status = child
-            .wait()
-            .map_err(|e| format!("Ошибка ожидания llama-cli (pid {pid}): {e}"))?;
-
-        if !status.success() {
-            return Err(format!(
-                "llama-cli завершился с ошибкой (код {:?})",
-                status.code()
-            ));
+        let status = child.wait().map_err(|e| format!("ожидание процесса: {e}"))?;
+        let errors = errors.join().unwrap_or_default();
+        if !status.success() && !cancelled && !stopped_early {
+            return Err(format!("код {:?}: {}", status.code(), error_tail(&errors)));
         }
-
-        let text = crate::llm_sanitize::sanitize_llm_output(full.trim());
-        if text.is_empty() {
-            return Err(
-                "llama-cli не вернул текст. Увеличьте файл подкачки, уменьшите контекст или выберите Q4-квантизацию."
-                    .to_string(),
-            );
+        let text = String::from_utf8_lossy(&bytes);
+        let text = crate::llm_sanitize::sanitize_llm_output(strip_end_mark(&text));
+        if text.is_empty() && !cancelled {
+            return Err("модель не вернула текст".into());
         }
-        Ok(text)
+        Ok((text, cancelled))
     }
+}
+
+struct TempFile(PathBuf);
+
+impl TempFile {
+    fn create(prompt: &str) -> Result<Self, String> {
+        let path = std::env::temp_dir().join(format!("silenium-{}.txt", uuid::Uuid::new_v4()));
+        // llama.cpp отрезает от файла один завершающий перевод строки.
+        std::fs::write(&path, format!("{prompt}\n"))
+            .map_err(|e| format!("временный файл: {e}"))?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn strip_end_mark(text: &str) -> &str {
+    text.trim_end().trim_end_matches("[end of text]")
+}
+
+/// Часть буфера без разрезанного посередине символа.
+fn valid_utf8_prefix(bytes: &[u8]) -> &str {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(e) => std::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap_or_default(),
+    }
+}
+
+fn error_tail(stderr: &str) -> String {
+    let mut lines: Vec<&str> = stderr
+        .lines()
+        .filter(|l| l.contains("error") || l.contains("failed"))
+        .collect();
+    if lines.is_empty() {
+        lines = stderr.lines().collect();
+    }
+    lines[lines.len().saturating_sub(3)..].join(" | ")
 }
 
 pub fn resolve_gpu_layers(
@@ -245,31 +260,34 @@ pub fn resolve_gpu_layers(
     layers
 }
 
-pub fn resolve_mlock(mlock_setting: bool, swap_usage: &str, oom_policy: &str) -> bool {
-    if swap_usage == "aggressive" || oom_policy == "swap" || oom_policy == "graceful_degrade" {
-        false
-    } else if swap_usage == "none" {
-        mlock_setting
-    } else {
-        false
-    }
-}
-
-pub fn resolve_mmap(mmap_setting: bool, swap_usage: &str) -> bool {
-    if swap_usage == "none" && !mmap_setting {
-        false
-    } else {
-        true
-    }
-}
-
-pub fn resolve_context_len(requested: u32, ram_limit_mb: u64, swap_usage: &str) -> u32 {
-    let base = requested.max(2048).min(131072);
-    if swap_usage == "aggressive" || ram_limit_mb < 12_000 {
+pub fn resolve_context_len(requested: u32, ram_limit_mb: u64) -> u32 {
+    let base = requested.clamp(2048, 131_072);
+    if ram_limit_mb < 12_000 {
         base.min(8192)
     } else if ram_limit_mb < 16_000 {
         base.min(16_384)
     } else {
         base
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_cyrillic_character_waits_for_the_rest() {
+        let b = "Да".as_bytes();
+        assert_eq!(valid_utf8_prefix(&b[..3]), "Д");
+        assert_eq!(valid_utf8_prefix(b), "Да");
+    }
+
+    #[test]
+    fn prompt_file_is_removed() {
+        let f = TempFile::create("x").unwrap();
+        let path = f.0.clone();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "x\n");
+        drop(f);
+        assert!(!path.exists());
     }
 }

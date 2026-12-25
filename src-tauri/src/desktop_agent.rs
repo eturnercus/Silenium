@@ -1,14 +1,20 @@
-use parking_lot::RwLock;
-use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
+//! Браузер агента: безопасный просмотр страниц без скриптов.
 
-use crate::agent_webview::{self, AgentWebView};
-use crate::network::{FetchParams, NetworkManager};
+use parking_lot::RwLock;
+use regex::Regex;
+use serde::Serialize;
+use std::sync::LazyLock;
+use tauri::{AppHandle, Emitter};
+use url::Url;
+
+use crate::agent_webview::{AgentWebView, AgentWebViewState};
+use crate::network::{decode_entities, html_to_text, FetchPolicy, NetworkManager};
 use crate::settings::AppSettings;
 
 pub const DESKTOP_AGENT_EVENT: &str = "desktop-agent";
+const MAX_LINKS: usize = 200;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VirtualMouseState {
     pub x: f32,
@@ -18,7 +24,7 @@ pub struct VirtualMouseState {
     pub label: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserLink {
     pub index: usize,
@@ -26,7 +32,7 @@ pub struct BrowserLink {
     pub href: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentBrowserState {
     pub url: String,
@@ -37,544 +43,354 @@ pub struct AgentBrowserState {
     pub links: Vec<BrowserLink>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopAgentSnapshot {
-    pub dual_mouse_enabled: bool,
     pub virtual_mouse: VirtualMouseState,
     pub browser: AgentBrowserState,
-    pub webview: agent_webview::AgentWebViewState,
+    pub webview: AgentWebViewState,
 }
 
-struct Inner {
-    snapshot: DesktopAgentSnapshot,
-    history: Vec<String>,
-    history_index: usize,
+/// Кто открывает страницу: попадает в журнал сети.
+#[derive(Clone, Default)]
+pub struct Caller {
+    pub chat_id: Option<String>,
+    pub agent_id: Option<String>,
 }
 
+pub enum BrowserAction {
+    Open(String),
+    Search(String),
+    /// Номер ссылки на открытой странице.
+    Click(usize),
+}
+
+#[derive(Default)]
 pub struct DesktopAgent {
-    inner: RwLock<Inner>,
-}
-
-impl Default for DesktopAgent {
-    fn default() -> Self {
-        Self::new()
-    }
+    state: RwLock<DesktopAgentSnapshot>,
 }
 
 impl DesktopAgent {
-    pub fn new() -> Self {
-        Self {
-            inner: RwLock::new(Inner {
-                snapshot: DesktopAgentSnapshot {
-                    dual_mouse_enabled: false,
-                    virtual_mouse: VirtualMouseState {
-                        x: 0.5,
-                        y: 0.5,
-                        visible: false,
-                        clicking: false,
-                        label: String::new(),
-                    },
-                    browser: AgentBrowserState {
-                        url: String::new(),
-                        title: "Silenium Agent Browser".into(),
-                        html_srcdoc: welcome_srcdoc(),
-                        status: "idle".into(),
-                        message: String::new(),
-                        links: Vec::new(),
-                    },
-                    webview: agent_webview::AgentWebViewState::default(),
-                },
-                history: Vec::new(),
-                history_index: 0,
-            }),
-        }
-    }
-
     pub fn snapshot(&self, webview: &AgentWebView) -> DesktopAgentSnapshot {
-        let mut snap = self.inner.read().snapshot.clone();
-        snap.webview = webview.snapshot();
-        snap
-    }
-
-    pub fn set_dual_mouse(&self, enabled: bool, app: &AppHandle) {
-        {
-            let mut g = self.inner.write();
-            g.snapshot.dual_mouse_enabled = enabled;
-            g.snapshot.virtual_mouse.visible = enabled;
+        DesktopAgentSnapshot {
+            webview: webview.snapshot(),
+            ..self.state.read().clone()
         }
-        self.emit_app_only(app);
     }
 
-    pub fn move_mouse(&self, app: &AppHandle, x: f32, y: f32, label: Option<String>) {
-        {
-            let mut g = self.inner.write();
-            g.snapshot.virtual_mouse.x = x.clamp(0.0, 1.0);
-            g.snapshot.virtual_mouse.y = y.clamp(0.0, 1.0);
-            g.snapshot.virtual_mouse.visible = g.snapshot.dual_mouse_enabled;
-            if let Some(l) = label {
-                g.snapshot.virtual_mouse.label = l;
-            }
-        }
-        self.emit_app_only(app);
-    }
-
-    pub fn scroll(&self, app: &AppHandle, delta_y: f32) {
-        {
-            let mut g = self.inner.write();
-            g.snapshot.virtual_mouse.label = format!("scroll {delta_y:+.0}");
-            g.snapshot.browser.message = format!("Прокрутка страницы: {delta_y:+.0}px");
-        }
-        self.emit_app_only(app);
-    }
-
-    pub async fn search(
+    /// Выполняет действие и возвращает текст открывшейся страницы.
+    pub async fn act(
         &self,
         app: &AppHandle,
         network: &NetworkManager,
         settings: &AppSettings,
-        query: &str,
-        chat_id: Option<String>,
-        agent_id: Option<String>,
         webview: &AgentWebView,
+        action: BrowserAction,
+        caller: Caller,
     ) -> Result<String, String> {
-        let q = urlencoding::encode(query.trim());
-        let url = format!("https://html.duckduckgo.com/html/?q={q}");
-        self.navigate(app, network, settings, &url, chat_id, agent_id, webview)
-            .await
-    }
-
-    pub async fn navigate(
-        &self,
-        app: &AppHandle,
-        network: &NetworkManager,
-        settings: &AppSettings,
-        url: &str,
-        chat_id: Option<String>,
-        agent_id: Option<String>,
-        webview: &AgentWebView,
-    ) -> Result<String, String> {
-        ensure_desktop_browser(settings)?;
-
-        let url = normalize_url(url);
-        self.set_loading(app, &url);
-
-        let allow = internet_allowed(settings, chat_id.as_deref());
-        let params = FetchParams {
-            url: url.clone(),
-            method: "GET".into(),
-            body: None,
-            agent_id: agent_id.clone(),
-            chat_id: chat_id.clone(),
-            allow_internet: allow,
-            isolation_mode: settings.network.isolation_mode.clone(),
-            api_endpoints: settings.network.api_only_endpoints.clone(),
-            data_exfiltration_guard: settings.security.data_exfiltration_guard,
-            audit_enabled: settings.security.audit_log_enabled,
-            block_private_ips: settings.network.block_private_ips,
-            network_fingerprint_check: settings.security.network_fingerprint_check,
+        ensure_enabled(settings)?;
+        let url = match action {
+            BrowserAction::Open(url) => normalize_url(&url),
+            BrowserAction::Search(q) => format!(
+                "https://html.duckduckgo.com/html/?q={}",
+                urlencoding::encode(q.trim())
+            ),
+            BrowserAction::Click(index) => self.point_at(app, webview, index)?,
         };
-
-        let (status, html) = match network.fetch_page_html(params.clone()).await {
-            Ok(pair) => pair,
-            Err(e) => {
-                self.set_error(app, &e);
-                return Err(e);
-            }
-        };
-
-        if status >= 400 {
-            let msg = format!("HTTP {status}");
-            self.set_error(app, &msg);
-            return Err(msg);
-        }
-
-        if settings.security.audit_log_enabled {
-            crate::settings_engine::audit_log_raw(&format!(
-                "agent-browser GET {} -> {} bytes",
-                url,
-                html.len()
-            ));
-        }
-
-        let preview: String = html.chars().take(500).collect();
-        network.record_log(crate::network::NetworkRequestLog {
-            id: uuid::Uuid::new_v4().to_string(),
-            agent_id,
-            chat_id,
-            method: "AGENT_BROWSER".into(),
-            url: url.clone(),
-            status: Some(status),
-            request_headers: std::collections::HashMap::new(),
-            response_preview: preview,
-            duration_ms: 0,
-            blocked: false,
-            block_reason: None,
-            timestamp: chrono::Utc::now(),
+        self.update(app, webview, |s| {
+            s.browser.status = "loading".into();
+            s.browser.message = url.clone();
         });
-
-        let html = html;
-        let title = extract_title(&html).unwrap_or_else(|| url.clone());
-        let links = extract_links(&html, &url);
-        let srcdoc = prepare_srcdoc(&html, &url);
-
-        {
-            let mut g = self.inner.write();
-            if g.history.is_empty() || g.history.last() != Some(&url) {
-                let cut_at = g.history_index + 1;
-                if cut_at < g.history.len() {
-                    g.history.truncate(cut_at);
-                }
-                g.history.push(url.clone());
-                g.history_index = g.history.len().saturating_sub(1);
+        let result = self.load(app, network, settings, webview, &url, caller).await;
+        self.update(app, webview, |s| {
+            s.virtual_mouse.clicking = false;
+            if let Err(e) = &result {
+                s.browser.status = "error".into();
+                s.browser.message = e.clone();
             }
-            g.snapshot.browser = AgentBrowserState {
-                url: url.clone(),
-                title,
-                html_srcdoc: srcdoc,
-                status: "ready".into(),
-                message: format!("Загружено: {}", links.len()),
-                links,
+        });
+        result
+    }
+
+    async fn load(
+        &self,
+        app: &AppHandle,
+        network: &NetworkManager,
+        settings: &AppSettings,
+        webview: &AgentWebView,
+        url: &str,
+        caller: Caller,
+    ) -> Result<String, String> {
+        let allow = crate::settings_engine::internet_allowed(settings, caller.chat_id.as_deref());
+        let policy = FetchPolicy::from_settings(settings, allow);
+        let (page, _) = network
+            .get(url, &policy, caller.chat_id, caller.agent_id)
+            .await?;
+        if page.status >= 400 {
+            return Err(format!("Сайт ответил ошибкой {}", page.status));
+        }
+        let view = render_page(&page.body, &page.url);
+        let text = page_for_model(&view, &page.body);
+        self.update(app, webview, |s| {
+            s.browser = view;
+            s.virtual_mouse.visible = false;
+        });
+        if webview.snapshot().live_enabled {
+            if let Err(e) = webview.open(app, settings, &page.url) {
+                self.update(app, webview, |s| s.browser.message = e);
+            }
+        }
+        Ok(text)
+    }
+
+    fn point_at(&self, app: &AppHandle, webview: &AgentWebView, index: usize) -> Result<String, String> {
+        let (link, total) = {
+            let s = self.state.read();
+            let links = &s.browser.links;
+            let link = links.iter().find(|l| l.index == index).cloned();
+            (link, links.len())
+        };
+        let link = link.ok_or_else(|| {
+            if total == 0 {
+                "Сначала откройте страницу".to_string()
+            } else {
+                format!("Ссылки №{index} нет, на странице они с 0 по {}", total - 1)
+            }
+        })?;
+        self.update(app, webview, |s| {
+            s.virtual_mouse = VirtualMouseState {
+                x: 0.5,
+                y: ((index as f32 + 0.5) / total as f32).clamp(0.05, 0.95),
+                visible: true,
+                clicking: true,
+                label: link.text.clone(),
             };
-            g.snapshot.virtual_mouse.visible = g.snapshot.dual_mouse_enabled;
-            g.snapshot.virtual_mouse.label = "navigate".into();
-        }
-        self.emit(app, webview);
-
-        let mut msg = format!("Открыто в агент-браузере: {url}");
-        if webview.snapshot().live_enabled {
-            match webview.navigate(app, &url).await {
-                Ok(wv) => msg = format!("{msg} | {wv}"),
-                Err(e) => msg = format!("{msg} | Live WebView: {e}"),
-            }
-        }
-        Ok(msg)
+        });
+        Ok(link.href)
     }
 
-    pub async fn click_link(
-        &self,
-        app: &AppHandle,
-        network: &NetworkManager,
-        settings: &AppSettings,
-        index: usize,
-        chat_id: Option<String>,
-        agent_id: Option<String>,
-        webview: &AgentWebView,
-    ) -> Result<String, String> {
-        ensure_desktop_browser(settings)?;
-        let (href, text, x, y) = {
-            let g = self.inner.read();
-            let link = g
-                .snapshot
-                .browser
-                .links
-                .iter()
-                .find(|l| l.index == index)
-                .ok_or_else(|| format!("Ссылка #{index} не найдена на странице"))?;
-            let n = g.snapshot.browser.links.len().max(1) as f32;
-            let row = (index as f32 + 0.5) / n;
-            (link.href.clone(), link.text.clone(), 0.5_f32, row.clamp(0.08, 0.92))
-        };
-
-        self.animate_click(app, x, y, &text, webview);
-
-        if webview.snapshot().live_enabled {
-            if let Ok(dom) = webview.click_norm(app, x, y).await {
-                return Ok(format!("ИИ-мышь + DOM: {dom}"));
-            }
-        }
-
-        if href.starts_with("http://") || href.starts_with("https://") {
-            self.navigate(app, network, settings, &href, chat_id, agent_id, webview)
-                .await
-        } else {
-            Ok(format!("Клик по «{text}» (локальная ссылка: {href})"))
-        }
-    }
-
-    pub async fn click_at(
-        &self,
-        app: &AppHandle,
-        network: &NetworkManager,
-        settings: &AppSettings,
-        x: f32,
-        y: f32,
-        chat_id: Option<String>,
-        agent_id: Option<String>,
-        webview: &AgentWebView,
-    ) -> Result<String, String> {
-        ensure_desktop_browser(settings)?;
-        let n = self.inner.read().snapshot.browser.links.len();
-        if n == 0 {
-            self.animate_click(app, x, y, "click", webview);
-            if webview.snapshot().live_enabled {
-                return webview.click_norm(app, x, y).await;
-            }
-            return Ok("Клик ИИ-мыши (нет ссылок на странице)".into());
-        }
-        let index = ((y * n as f32) as usize).min(n - 1);
-        let link_index = {
-            let g = self.inner.read();
-            g.snapshot.browser.links.get(index).map(|l| l.index).unwrap_or(index)
-        };
-        self.click_link(app, network, settings, link_index, chat_id, agent_id, webview)
-            .await
-    }
-
-    pub async fn click_selector(
-        &self,
-        app: &AppHandle,
-        webview: &AgentWebView,
-        selector: &str,
-    ) -> Result<String, String> {
-        self.animate_click(app, 0.5, 0.5, selector, webview);
-        webview.click_selector(app, selector).await
-    }
-
-    pub fn back(&self, _app: &AppHandle) -> Option<String> {
-        let url = {
-            let mut g = self.inner.write();
-            if g.history_index == 0 {
-                return None;
-            }
-            g.history_index -= 1;
-            g.history.get(g.history_index).cloned()
-        };
-        url
-    }
-
-    fn animate_click(&self, app: &AppHandle, x: f32, y: f32, label: &str, webview: &AgentWebView) {
-        {
-            let mut g = self.inner.write();
-            g.snapshot.virtual_mouse.x = x.clamp(0.0, 1.0);
-            g.snapshot.virtual_mouse.y = y.clamp(0.0, 1.0);
-            g.snapshot.virtual_mouse.clicking = true;
-            g.snapshot.virtual_mouse.visible = true;
-            g.snapshot.virtual_mouse.label = label.to_string();
-            g.snapshot.browser.message = format!("Клик ИИ-мыши: {label}");
-        }
-        self.emit(app, webview);
-        {
-            let mut g = self.inner.write();
-            g.snapshot.virtual_mouse.clicking = false;
-        }
-        self.emit(app, webview);
-    }
-
-    fn set_loading(&self, app: &AppHandle, url: &str) {
-        {
-            let mut g = self.inner.write();
-            g.snapshot.browser.status = "loading".into();
-            g.snapshot.browser.url = url.to_string();
-            g.snapshot.browser.message = format!("Загрузка {url}…");
-        }
-        self.emit_app_only(app);
-    }
-
-    fn set_error(&self, app: &AppHandle, msg: &str) {
-        {
-            let mut g = self.inner.write();
-            g.snapshot.browser.status = "error".into();
-            g.snapshot.browser.message = msg.to_string();
-        }
-        self.emit_app_only(app);
-    }
-
-    fn emit_app_only(&self, app: &AppHandle) {
-        let snap = self.inner.read().snapshot.clone();
-        let _ = app.emit(DESKTOP_AGENT_EVENT, snap);
-    }
-
-    fn emit(&self, app: &AppHandle, webview: &AgentWebView) {
+    fn update(&self, app: &AppHandle, webview: &AgentWebView, f: impl FnOnce(&mut DesktopAgentSnapshot)) {
+        f(&mut self.state.write());
         let _ = app.emit(DESKTOP_AGENT_EVENT, self.snapshot(webview));
     }
 }
 
-pub fn ensure_desktop_browser(settings: &AppSettings) -> Result<(), String> {
-    if !settings.devices.browser_automation_enabled {
-        return Err("Управление браузером отключено в Настройки → Права → Устройства".into());
+pub fn ensure_enabled(settings: &AppSettings) -> Result<(), String> {
+    if settings.devices.browser_automation_enabled && settings.devices.desktop_control_enabled {
+        Ok(())
+    } else {
+        Err("Браузер агента выключен: Настройки → Права".into())
     }
-    if !settings.devices.desktop_control_enabled {
-        return Err("Виртуальная мышь и агент-браузер отключены (Desktop control)".into());
-    }
-    Ok(())
-}
-
-pub fn internet_allowed(settings: &AppSettings, chat_id: Option<&str>) -> bool {
-    chat_id
-        .and_then(|id| settings.per_chat_overrides.get(id))
-        .and_then(|o| o.allow_internet)
-        .unwrap_or(settings.network.allow_internet)
-}
-
-pub fn extract_url_from_text(text: &str) -> Option<String> {
-    for token in text.split_whitespace() {
-        let trimmed = token
-            .trim_matches(|c: char| "\"'()[]{}<>".contains(c))
-            .trim_end_matches(|c: char| ",.;:!?".contains(c));
-        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-            return Some(trimmed.to_string());
-        }
-    }
-    None
 }
 
 fn normalize_url(url: &str) -> String {
     let u = url.trim();
-    if u.starts_with("http://") || u.starts_with("https://") {
+    if u.contains("://") {
         u.to_string()
     } else {
         format!("https://{u}")
     }
 }
 
-fn welcome_srcdoc() -> String {
-    r#"<!DOCTYPE html><html><head><meta charset="utf-8"><style>
-body{font-family:system-ui,sans-serif;background:#12161f;color:#e2e8f0;padding:24px;line-height:1.5}
-h1{font-size:18px;color:#9d8fff}p{color:#94a3b8;font-size:13px}
-</style></head><body>
-<h1>Silenium Agent Browser</h1>
-<p>Встроенный браузер для агентов. Ваша системная мышь не затрагивается — фиолетовый курсор принадлежит ИИ.</p>
-<p>Включите «Browser automation» и «Desktop control» в настройках, затем дайте агенту разрешение «Экран» и инструменты browser_*.</p>
-</body></html>"#
-    .into()
+fn re(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("регулярное выражение")
 }
 
-fn extract_title(html: &str) -> Option<String> {
-    let lower = html.to_lowercase();
-    let start = lower.find("<title")?;
-    let after = &html[start..];
-    let gt = after.find('>')? + 1;
-    let end = after[gt..].find("</title>")?;
-    Some(
-        after[gt..gt + end]
-            .trim()
-            .chars()
-            .take(120)
-            .collect(),
-    )
+fn render_page(html: &str, url: &str) -> AgentBrowserState {
+    static TITLE: LazyLock<Regex> = LazyLock::new(|| re(r"(?is)<title[^>]*>(.*?)</title"));
+    let title = TITLE
+        .captures(html)
+        .map(|c| decode_entities(c[1].trim()).chars().take(120).collect())
+        .filter(|t: &String| !t.is_empty())
+        .unwrap_or_else(|| url.to_string());
+    let links = extract_links(html, url);
+    AgentBrowserState {
+        url: url.to_string(),
+        title,
+        html_srcdoc: prepare_srcdoc(html, url),
+        status: "ready".into(),
+        message: String::new(),
+        links,
+    }
+}
+
+fn page_for_model(view: &AgentBrowserState, html: &str) -> String {
+    let text: String = html_to_text(html).chars().take(5000).collect();
+    let links = view
+        .links
+        .iter()
+        .take(25)
+        .map(|l| format!("{}: {} — {}", l.index, l.text, l.href.chars().take(120).collect::<String>()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!("{}\n{}\n\n{text}\n\nСсылки:\n{links}", view.title, view.url)
 }
 
 fn extract_links(html: &str, base_url: &str) -> Vec<BrowserLink> {
-    let mut links = Vec::new();
-    let lower = html.to_lowercase();
-    let mut search_from = 0;
-    let mut idx = 0;
-    while let Some(rel) = lower[search_from..].find("<a ") {
-        let abs = search_from + rel;
-        let tag_end = html[abs..].find('>').map(|i| abs + i).unwrap_or(abs);
-        let tag = &html[abs..=tag_end.min(html.len().saturating_sub(1))];
-        let href = extract_attr(tag, "href").unwrap_or_default();
-        if href.is_empty() || href.starts_with('#') || href.starts_with("javascript:") {
-            search_from = tag_end + 1;
+    static LINK: LazyLock<Regex> = LazyLock::new(|| re(r"(?is)<a\s([^>]*)>(.*?)</a\s*>"));
+    static HREF: LazyLock<Regex> =
+        LazyLock::new(|| re(r#"(?is)(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#));
+    let Ok(base) = Url::parse(base_url) else {
+        return Vec::new();
+    };
+    let mut links: Vec<BrowserLink> = Vec::new();
+    for c in LINK.captures_iter(html) {
+        let Some(h) = HREF.captures(&c[1]) else { continue };
+        let raw = h.iter().skip(1).flatten().next().map_or("", |m| m.as_str());
+        let raw = decode_entities(raw.trim());
+        if raw.is_empty() || raw.starts_with('#') {
             continue;
         }
-        let close = lower[tag_end..].find("</a>").map(|i| tag_end + i).unwrap_or(tag_end);
-        let inner = strip_tags(&html[tag_end + 1..close]);
-        let text = if inner.trim().is_empty() {
-            href.clone()
-        } else {
-            inner.trim().chars().take(80).collect()
-        };
+        let Ok(mut url) = base.join(&raw) else { continue };
+        // Поиск DuckDuckGo оборачивает адрес результата в свой переход.
+        if url.path() == "/l/" && url.host_str().is_some_and(|h| h.ends_with("duckduckgo.com")) {
+            let target = url.query_pairs().find(|(k, _)| k == "uddg").map(|(_, v)| v.into_owned());
+            if let Some(t) = target.and_then(|t| Url::parse(&t).ok()) {
+                url = t;
+            }
+        }
+        if !matches!(url.scheme(), "http" | "https") || url.path() == "/y.js" {
+            continue;
+        }
+        let href = url.to_string();
+        let text = html_to_text(&c[2]).split_whitespace().collect::<Vec<_>>().join(" ");
+        if links.iter().any(|l| l.href == href) {
+            continue;
+        }
         links.push(BrowserLink {
-            index: idx,
-            text,
-            href: resolve_url(base_url, &href),
+            index: links.len(),
+            text: if text.is_empty() { href.clone() } else { text }.chars().take(80).collect(),
+            href,
         });
-        idx += 1;
-        search_from = close + 4;
+        if links.len() == MAX_LINKS {
+            break;
+        }
     }
     links
 }
 
-fn extract_attr(tag: &str, name: &str) -> Option<String> {
-    let lower = tag.to_lowercase();
-    let key = format!("{name}=");
-    let pos = lower.find(&key)?;
-    let rest = &tag[pos + key.len()..];
-    let quote = rest.chars().next()?;
-    if quote != '"' && quote != '\'' {
-        return None;
-    }
-    let inner = &rest[1..];
-    let end = inner.find(quote)?;
-    Some(inner[..end].to_string())
-}
-
-fn strip_tags(s: &str) -> String {
-    let mut out = String::new();
-    let mut in_tag = false;
-    for ch in s.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(ch),
-            _ => {}
-        }
-    }
-    out
-}
-
-fn resolve_url(base: &str, href: &str) -> String {
-    if href.starts_with("http://") || href.starts_with("https://") {
-        return href.to_string();
-    }
-    if href.starts_with("//") {
-        return format!("https:{href}");
-    }
-    if let Some(origin_end) = base.find("://").and_then(|i| base[i + 3..].find('/').map(|j| i + 3 + j)) {
-        let origin = &base[..origin_end];
-        if href.starts_with('/') {
-            return format!("{origin}{href}");
-        }
-        let base_dir = base.rfind('/').map(|i| &base[..=i]).unwrap_or(base);
-        return format!("{base_dir}{href}");
-    }
-    href.to_string()
-}
-
+/// Страница для просмотра в окне программы: без скриптов, форм и внешних загрузок.
 fn prepare_srcdoc(html: &str, base_url: &str) -> String {
-    let body = sanitize_html(html);
-    let bridge = agent_webview::iframe_click_bridge_js();
+    let base = base_url.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;");
     format!(
-        r#"<!DOCTYPE html><html><head><meta charset="utf-8"><base href="{base_url}"><style>
-body{{font-family:system-ui,sans-serif;background:#12161f;color:#e2e8f0;padding:12px;line-height:1.45;font-size:14px}}
-a{{color:#9d8fff}}img{{max-width:100%}}table{{border-collapse:collapse;width:100%}}
-</style>{bridge}</head><body>{body}</body></html>"#
+        r#"<!DOCTYPE html><html><head><meta charset="utf-8"><base href="{base}"><style>
+body{{font-family:system-ui,sans-serif;background:#211e25;color:#eeeaf0;padding:12px;line-height:1.45;font-size:14px}}
+a{{color:#e3b7cd}}img{{max-width:100%}}table{{border-collapse:collapse;width:100%}}
+</style></head><body>{}</body></html>"#,
+        sanitize_html(html)
     )
 }
 
 fn sanitize_html(html: &str) -> String {
-    let lower = html.to_lowercase();
-    if let Some(body_start) = lower.find("<body") {
-        if let Some(gt) = html[body_start..].find('>') {
-            let content_start = body_start + gt + 1;
-            if let Some(body_end) = lower[content_start..].find("</body>") {
-                return strip_scripts(&html[content_start..content_start + body_end]);
+    // Блоки, которые убираются вместе с содержимым.
+    static BLOCKS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+        ["script", "style", "iframe", "object", "svg", "math", "template", "noscript", "head", "title"]
+            .iter()
+            .map(|t| re(&format!(r"(?is)<{t}(?:\s[^>]*)?>.*?</{t}\s*>")))
+            .collect()
+    });
+    static COMMENT: LazyLock<Regex> = LazyLock::new(|| re(r"(?s)<!--.*?-->|<!\[CDATA\[.*?\]\]>|<[!?][^>]*>"));
+    static TAG: LazyLock<Regex> = LazyLock::new(|| {
+        re(r#"(?s)<(/?)([a-zA-Z][a-zA-Z0-9]*)((?:[^"'>]|"[^"]*"|'[^']*')*)>"#)
+    });
+    static ATTR: LazyLock<Regex> = LazyLock::new(|| {
+        re(r#"(?is)(?:^|\s)(href|src|alt|title|colspan|rowspan)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#)
+    });
+    const ALLOWED: &str = " a abbr article aside b blockquote br caption code dd del details div dl dt \
+        em figcaption figure footer h1 h2 h3 h4 h5 h6 header hr i img ins kbd li main mark nav ol p pre q \
+        s section small span strong sub summary sup table tbody td tfoot th thead time tr u ul ";
+
+    let mut text = html.to_string();
+    for r in BLOCKS.iter() {
+        text = r.replace_all(&text, " ").into_owned();
+    }
+    let text = COMMENT.replace_all(&text, "");
+
+    // Разрешённые теги собираются заново, всё остальное становится обычным текстом.
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for c in TAG.captures_iter(&text) {
+        let whole = c.get(0).unwrap();
+        out.push_str(&text[last..whole.start()].replace('<', "&lt;"));
+        last = whole.end();
+        let name = c[2].to_ascii_lowercase();
+        if !ALLOWED.contains(&format!(" {name} ")) {
+            continue;
+        }
+        out.push('<');
+        out.push_str(&c[1]);
+        out.push_str(&name);
+        if c[1].is_empty() {
+            for a in ATTR.captures_iter(&c[3]) {
+                let key = a[1].to_ascii_lowercase();
+                let value = a.iter().skip(2).flatten().next().map_or("", |m| m.as_str());
+                let scheme = decode_entities(value).trim().to_ascii_lowercase();
+                let unsafe_link = matches!(key.as_str(), "href" | "src")
+                    && scheme.split(['/', '?', '#']).next().is_some_and(|s| {
+                        s.contains(':') && s != "http:" && s != "https:"
+                    });
+                if !unsafe_link {
+                    let value = value.replace('"', "&quot;").replace('<', "&lt;");
+                    out.push_str(&format!(" {key}=\"{value}\""));
+                }
             }
         }
+        out.push('>');
     }
-    strip_scripts(html)
+    out.push_str(&text[last..].replace('<', "&lt;"));
+    out
 }
 
-fn strip_scripts(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let lower = html.to_lowercase();
-    let mut i = 0;
-    while i < html.len() {
-        if lower[i..].starts_with("<script") {
-            if let Some(end) = lower[i..].find("</script>") {
-                i += end + 9;
-                continue;
-            }
-        }
-        if let Some(ch) = html[i..].chars().next() {
-            let len = ch.len_utf8();
-            out.push_str(&html[i..i + len]);
-            i += len;
-        } else {
-            break;
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_are_absolute_and_unwrapped() {
+        let html = r##"<a class=x href='/docs?a=1&amp;b=2'>Док <b>1</b></a><a href="#top">вверх</a>
+<a href="javascript:alert(1)">js</a><A HREF=//b.io/>B</A>
+<a href="//duckduckgo.com/l/?uddg=https%3A%2F%2Frust-lang.org%2F">Rust</a>"##;
+        let l = extract_links(html, "https://a.io/x/y");
+        let hrefs: Vec<_> = l.iter().map(|l| l.href.as_str()).collect();
+        assert_eq!(hrefs, ["https://a.io/docs?a=1&b=2", "https://b.io/", "https://rust-lang.org/"]);
+        assert_eq!((l[0].text.as_str(), l[2].index), ("Док 1", 2));
     }
-    out
+
+    #[test]
+    fn page_loses_active_content() {
+        let out = sanitize_html(
+            r#"<body onload="x()"><script>bad()</script><p onclick='y()' style="z">Текст</p>
+<img src=a.png onerror=z()><a href="java&#115;cript:q()">l</a><a href="/ok?x=a:b">k</a>
+<iframe src="//evil"></iframe><meta http-equiv="refresh" content="0;url=//evil"><form action="//evil"><input></form>"#,
+        );
+        for bad in ["bad()", "onclick", "onerror", "onload", "style", "script", "iframe", "meta", "evil", "form"] {
+            assert!(!out.contains(bad), "{bad}: {out}");
+        }
+        assert!(out.contains("<p>Текст</p>") && out.contains(r#"<img src="a.png">"#));
+        assert!(out.contains(r#"href="/ok?x=a:b""#));
+    }
+
+    #[test]
+    fn broken_and_unusual_html_does_not_panic() {
+        // У «İ» строчная форма длиннее: прежний поиск по смещениям здесь падал.
+        for html in ["İİİ<title>Я</title><a href='x'>İ</a>", "<a href=", "<script", "<", "", "<a href=\"é>"] {
+            render_page(html, "https://a.io/");
+        }
+        assert_eq!(render_page("İ<title>Имя &amp; Ко</title>", "https://a.io/").title, "Имя & Ко");
+    }
+
+    #[test]
+    fn browser_is_off_by_default() {
+        assert!(ensure_enabled(&AppSettings::default()).is_err());
+    }
+
+    #[test]
+    fn live_window_needs_unrestricted_network() {
+        let mut s = AppSettings::default();
+        assert!(crate::agent_webview::live_mode_allowed(&s).is_err());
+        s.network.isolation_mode = "none".into();
+        assert!(crate::agent_webview::live_mode_allowed(&s).is_ok());
+        s.network.tor_enabled = true;
+        assert!(crate::agent_webview::live_mode_allowed(&s).is_err());
+    }
 }

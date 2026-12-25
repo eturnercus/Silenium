@@ -30,11 +30,6 @@ export const AGENT_TOOLS = [
   { id: "web_search", ru: "Веб-поиск", en: "Web Search" },
   { id: "file_read", ru: "Чтение файлов", en: "File Read" },
   { id: "file_write", ru: "Запись файлов", en: "File Write" },
-  { id: "code_exec", ru: "Выполнение кода", en: "Code Execution" },
-  { id: "summarize", ru: "Суммирование", en: "Summarize" },
-  { id: "translate", ru: "Перевод", en: "Translate" },
-  { id: "image_analyze", ru: "Анализ изображений", en: "Image Analysis" },
-  { id: "audio_transcribe", ru: "Расшифровка аудио", en: "Audio Transcription" },
   { id: "memory_query", ru: "Запрос памяти", en: "Memory Query" },
   { id: "memory_save", ru: "Сохранение в память", en: "Memory Save" },
   { id: "delegate", ru: "Делегирование", en: "Delegate" },
@@ -49,10 +44,9 @@ export const AGENT_TOOLS = [
 export const TRIGGER_CONDITIONS = [
   { id: "always", ru: "Всегда", en: "Always" },
   { id: "keyword", ru: "Ключевое слово", en: "Keyword" },
-  { id: "delegation", ru: "Делегирование", en: "Delegation" },
-  { id: "round", ru: "Раунд", en: "Round" },
-  { id: "failure", ru: "Сбой", en: "Failure" },
-  { id: "custom", ru: "Пользовательский", en: "Custom" },
+  { id: "delegation", ru: "Только по поручению коллеги", en: "Only when delegated" },
+  { id: "round", ru: "Со второго раунда", en: "From round two" },
+  { id: "failure", ru: "При сбое другого агента", en: "When another agent fails" },
 ] as const;
 
 export const CONFLICT_MODES = [

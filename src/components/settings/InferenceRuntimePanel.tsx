@@ -22,7 +22,7 @@ export function InferenceRuntimePanel({ ggufRuntime }: { ggufRuntime?: string })
     void refresh();
   }, [refresh, ggufRuntime]);
 
-  const install = async (force = false) => {
+  const install = async (force: boolean) => {
     setLoading(true);
     setError(null);
     try {
@@ -34,8 +34,8 @@ export function InferenceRuntimePanel({ ggufRuntime }: { ggufRuntime?: string })
     setLoading(false);
   };
 
-  const mode = ggufRuntime || "silenium_core";
-  const showCliInstall = mode === "llama_cli" || mode === "synaptic_auto";
+  // Без встроенного движка llama-cli нужен при любом выборе.
+  const showCliInstall = ggufRuntime === "llama_cli" || status?.embeddedAvailable === false;
 
   if (!isTauri()) {
     return <p className="form-hint">{t("settings.inference.runtimeBrowser")}</p>;
@@ -54,13 +54,13 @@ export function InferenceRuntimePanel({ ggufRuntime }: { ggufRuntime?: string })
         <li>
           <span>{t("settings.inference.embeddedEngine")}</span>
           <span className={status?.embeddedAvailable ? "badge badge-green" : "badge"}>
-            {status?.embeddedAvailable ? "✓" : "—"}
+            {t(status?.embeddedAvailable ? "settings.inference.ready" : "settings.inference.notBuilt")}
           </span>
         </li>
         <li>
           <span>{t("settings.inference.cliFallback")}</span>
           <span className={status?.cliReady ? "badge badge-green" : "badge badge-warn"}>
-            {status?.cliReady ? "✓" : t("settings.inference.notInstalled")}
+            {status?.cliReady ? t("settings.inference.ready") : t("settings.inference.notInstalled")}
           </span>
         </li>
         {status?.version && (
@@ -70,26 +70,28 @@ export function InferenceRuntimePanel({ ggufRuntime }: { ggufRuntime?: string })
           </li>
         )}
       </ul>
-      {status?.message && <p className="form-hint">{status.message}</p>}
       {status?.cliPath && (
-        <p className="form-hint mono" style={{ wordBreak: "break-all" }}>
+        <p className="form-hint mono path">
           {status.cliPath}
         </p>
       )}
       {showCliInstall && (
         <div className="runtime-actions">
-          <button type="button" className="m3-filled-btn" disabled={loading} onClick={() => install(false)}>
-            {loading ? t("models.downloading") : t("settings.inference.installLlama")}
+          <button
+            type="button"
+            className={status?.cliReady ? "m3-tonal-btn" : "m3-filled-btn"}
+            disabled={loading}
+            onClick={() => install(Boolean(status?.cliReady))}
+          >
+            {t(
+              loading
+                ? "models.downloading"
+                : status?.cliReady
+                  ? "settings.inference.reinstallLlama"
+                  : "settings.inference.installLlama"
+            )}
           </button>
-          {status?.cliReady && (
-            <button type="button" className="m3-tonal-btn" disabled={loading} onClick={() => install(true)}>
-              {t("settings.inference.reinstallLlama")}
-            </button>
-          )}
         </div>
-      )}
-      {mode === "silenium_core" && (
-        <p className="form-hint">{t("settings.inference.coreNoCliHint")}</p>
       )}
       {error && <p className="field-error">{error}</p>}
     </div>

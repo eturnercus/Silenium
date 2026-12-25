@@ -25,9 +25,13 @@ jobs:
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev \
-            libfuse2 fuse3 pkg-config cmake
+            libfuse2 fuse3 pkg-config cmake libclang-dev
       - run: npm ci
       - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: cargo test --lib --no-default-features
+        working-directory: src-tauri
       - run: npm run tauri build -- --bundles deb
         env:
           TAURI_SIGNING_PRIVATE_KEY: ""
@@ -54,6 +58,7 @@ jobs:
           toolchain: stable
       - run: npm ci
       - run: npm run lint
+      - run: powershell -ExecutionPolicy Bypass -File scripts/test-windows.ps1 --no-default-features
       - run: npm run tauri build -- --bundles msi
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
@@ -79,5 +84,9 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/**/*
-          generate_release_notes: true
+          name: Silenium ${{ github.ref_name }}
+          body_path: .github/release-notes.md
+          files: |
+            artifacts/**/*.msi
+            artifacts/**/*.deb
+          fail_on_unmatched_files: true
