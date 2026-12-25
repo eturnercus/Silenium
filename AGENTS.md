@@ -28,7 +28,7 @@ npm install
 npm run lint             # type check
 npm test                 # ru/en texts
 npm run build
-(cd src-tauri && cargo test --lib --no-default-features)   # needs dist/; on Windows use scripts/test-windows.ps1
+(cd src-tauri && cargo test --lib)   # needs dist/; on Windows use scripts/test-windows.ps1
 npm run tauri:build    # production binary + installer
 npm run tauri:dev      # development with hot reload
 ```
@@ -41,12 +41,12 @@ Built artifacts: `src-tauri/target/release/bundle/`
 - First launch: language picker → 8-step onboarding → main app.
 - Data lives in `~/.local/share/silenium` (Linux) or `%APPDATA%\silenium` (Windows); override with `SILENIUM_DATA_DIR`.
 - The release binary embeds `dist/` at compile time, so UI changes need `npm run tauri:build`.
-- Live tests (network, downloads, screen) are `#[ignore]`: `cargo test --lib --no-default-features -- --ignored --nocapture live_`.
+- Live tests (network, downloads, screen) are `#[ignore]`: `cargo test --lib -- --ignored --nocapture live_`.
 
 ### Where things are
 
 - `settings.rs` — all settings; `src/components/settings/settingsSchema.ts` — what Settings shows. A setting must change behavior: add it to both, plus texts `settings.fields.<section>.<key>` in `ru.json` and `en.json`.
-- `gguf_runner.rs` — embedded llama.cpp (feature `embedded-llama`, default) and the `llama-cli` path; `llama_runtime.rs` — installs `llama-cli`.
+- `gguf_runner.rs` — the llama.cpp process path (default) and the embedded engine (feature `embedded-llama`, slower: built without AVX); `llama_runtime.rs` — finds or installs llama.cpp. Installers carry it from `src-tauri/bin/llama`, filled by `scripts/download-llama-*`.
 - `inference.rs` — single-model chat; `agents.rs` — orchestration; `agent_tools.rs` — tool calls; `agent_workspace.rs` — file sandbox.
 - Search: `NetworkManager::search` tries DuckDuckGo, then Wikipedia. An empty result is an error, so the model does not make up an answer.
 - `skills.rs` — skills: folders with `SKILL.md` in `<data dir>/skills`. They only add prompt text; attached ids live in `ChatOverride.skills` and `AgentMember.skills`.

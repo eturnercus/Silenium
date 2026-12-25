@@ -8,20 +8,15 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# Начиная с более новых версий Cargo хранит результаты в других папках,
-# и llama-cpp-sys-4 0.3.1 не находит, куда положить библиотеки.
-env:
-  RUST: "1.99.1"
-
 jobs:
   test-windows:
-    runs-on: windows-2022
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: ${{ env.RUST }}
-      - run: powershell -ExecutionPolicy Bypass -File scripts/test-windows.ps1 --no-default-features
+          toolchain: stable
+      - run: powershell -ExecutionPolicy Bypass -File scripts/test-windows.ps1
 
   build-linux:
     runs-on: ubuntu-22.04
@@ -33,19 +28,22 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: ${{ env.RUST }}
+          toolchain: stable
       - name: Install Linux deps
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev \
-            pkg-config cmake libclang-dev xvfb
+            pkg-config xvfb jq
       - run: npm ci
       - run: npm run lint
       - run: npm test
       - run: npm run build
-      - run: cargo test --lib --no-default-features
+      - run: cargo test --lib
         working-directory: src-tauri
+      - run: bash scripts/download-llama-linux.sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - run: npm run tauri build -- --bundles deb
         env:
           TAURI_SIGNING_PRIVATE_KEY: ""
@@ -53,15 +51,15 @@ jobs:
         run: |
           sudo apt-get install -y ./src-tauri/target/release/bundle/deb/*.deb
           ldd /usr/bin/silenium | tee libs.txt
-          if grep -E "not found|llama|ggml" libs.txt; then exit 1; fi
+          if grep "not found" libs.txt; then exit 1; fi
+          /usr/lib/Silenium/llama/llama-completion --version
           code=0; SILENIUM_DATA_DIR=$RUNNER_TEMP/start timeout 15 xvfb-run -a silenium || code=$?
           test $code -eq 124
-      - name: Embedded engine answers
-        if: github.event_name == 'pull_request'
+      - name: Bundled llama.cpp answers
         working-directory: src-tauri
         env:
           SILENIUM_DATA_DIR: ${{ runner.temp }}/chat
-        run: cargo test --release --lib live_download_and_chat -- --ignored --nocapture
+        run: cargo test --lib live_download_and_chat -- --ignored --nocapture
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
         with:
@@ -72,8 +70,7 @@ jobs:
           if-no-files-found: warn
 
   build-windows:
-    # В windows-latest Clang старее, чем требует новый MSVC.
-    runs-on: windows-2022
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -82,14 +79,32 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: ${{ env.RUST }}
+          toolchain: stable
       - run: npm ci
       - run: npm run lint
+      - run: powershell -ExecutionPolicy Bypass -File scripts/download-llama-win.ps1
       # Среда C++ внутри программы: на чистом Windows её библиотек может не быть.
       - run: npm run tauri build -- --bundles msi
         env:
           RUSTFLAGS: -C target-feature=+crt-static
-          LLAMA_STATIC_CRT: "1"
+      - name: Installer content starts
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "msi"
+          $msi = (Get-ChildItem src-tauri/target/release/bundle/msi/*.msi)[0].FullName
+          Start-Process msiexec -Wait -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$dir`""
+          $exe = (Get-ChildItem $dir -Recurse -Filter silenium.exe)[0]
+          Get-ChildItem $exe.Directory -Recurse | Select-Object -ExpandProperty Name
+          foreach ($f in "llama-completion.exe", "msvcp140.dll", "vcruntime140.dll", "ggml-cpu-haswell.dll") {
+            if (-not (Test-Path (Join-Path $exe.Directory "llama/$f"))) { throw "$f is missing" }
+          }
+          & (Join-Path $exe.Directory "llama/llama-completion.exe") --version
+          if ($LASTEXITCODE -ne 0) { throw "llama.cpp does not start" }
+          $env:SILENIUM_DATA_DIR = Join-Path $env:RUNNER_TEMP "start"
+          $p = Start-Process $exe.FullName -PassThru
+          Start-Sleep 12
+          if ($p.HasExited) { throw "Silenium exited with $($p.ExitCode)" }
+          Stop-Process $p
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:

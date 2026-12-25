@@ -7,3 +7,5 @@ src-tauri/gen/
 .env
 .env.*
 !.env.example
+src-tauri/bin/llama/*
+!src-tauri/bin/llama/.gitkeep

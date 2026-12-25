@@ -1,4 +1,4 @@
-﻿# Скачивает llama.cpp для сборки без встроенного движка и кладёт в src-tauri\bin\llama.
+﻿# Скачивает официальный llama.cpp и кладёт в src-tauri\bin\llama, откуда он попадёт в установщик.
 # Пример: powershell -ExecutionPolicy Bypass -File scripts\download-llama-win.ps1 [-Variant vulkan]
 param([ValidateSet("cpu", "vulkan")][string]$Variant = "cpu")
 
@@ -29,8 +29,21 @@ try {
     # Программе нужны соседние DLL; остальные утилиты в установщик не берём.
     New-Item -ItemType Directory -Force -Path $Dest | Out-Null
     Get-ChildItem $Cli.DirectoryName -File |
-        Where-Object { $_.Extension -eq ".dll" -or $_.Name -in "llama-completion.exe", "llama-cli.exe" } |
+        Where-Object { $_.Name -like "LICENSE*" -or $_.Name -eq $Cli.Name -or
+            ($_.Extension -eq ".dll" -and $_.Name -notmatch "^llama-(?!common|completion|cli).*-impl") } |
         Copy-Item -Destination $Dest -Force
+    Invoke-WebRequest "https://raw.githubusercontent.com/ggml-org/llama.cpp/master/LICENSE" -OutFile (Join-Path $Dest "LICENSE-llama.cpp") -UseBasicParsing
+
+    # Среда C++ рядом с llama.cpp: на чистом Windows её может не быть.
+    $Vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    $Crt = if (Test-Path $Vswhere) {
+        & $Vswhere -latest -products * -find "VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" | Select-Object -Last 1
+    }
+    if ($Crt) {
+        "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll" | ForEach-Object { Copy-Item (Join-Path $Crt $_) $Dest -Force }
+    } else {
+        Write-Host "[WARN] Visual C++ runtime not found; users will need the VC++ Redistributable."
+    }
     Write-Host "[ OK ] $Dest"
 } finally {
     if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }

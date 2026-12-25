@@ -15,7 +15,7 @@
 ## Что умеет
 
 ### Чаты
-- Модели GGUF через llama.cpp: встроенный движок или внешний `llama-cli` (программа скачает его сама)
+- Модели GGUF через официальный llama.cpp: он входит в установщик и сам выбирает быстрый код под ваш процессор
 - У каждого чата своя модель, температура, лимит токенов, инструкция и права
 - Ответ появляется по мере написания; «Стоп» оставляет уже написанное
 - Вложения: текстовые файлы, картинки (текст с них читает Tesseract), аудио (речь переводит Whisper). Саму картинку модель не видит. Tesseract и Whisper ставятся отдельно
@@ -108,20 +108,19 @@ npm run tauri:dev    # Vite :1420 + Tauri
 npm run lint         # проверка типов
 npm test             # тексты на двух языках
 
-# тесты Rust, встроенный движок для них не нужен
-cd src-tauri && cargo test --lib --no-default-features
+cd src-tauri && cargo test --lib   # тесты Rust
 ```
 
 | Платформа | Зависимости |
 |-----------|-------------|
 | **Linux** | Node.js 22+, Rust stable, `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf`, `libssl-dev` |
-| **Windows** | Node.js 22+, Rust stable, MSVC Build Tools, LLVM (libclang), WebView2 |
+| **Windows** | Node.js 22+, Rust stable, MSVC Build Tools, WebView2 |
 
-В Windows тесты Rust запускайте так: `powershell -ExecutionPolicy Bypass -File scripts\test-windows.ps1 --no-default-features`.
+В Windows тесты Rust запускайте так: `powershell -ExecutionPolicy Bypass -File scripts\test-windows.ps1`.
 
-Встроенный движок (`llama-cpp-sys-4` 0.3.1) не собирается с Rust 1.101: возьмите 1.99.1 (`rustup override set 1.99.1`).
+Чтобы llama.cpp попал в установщик, перед сборкой запустите `scripts/download-llama-linux.sh` или `scripts\download-llama-win.ps1`. Иначе программа скачает его сама при первом сообщении.
 
-Без LLVM или MSVC приложение собирается с ключом `-- --no-default-features`: модели тогда запускает `llama-cli`.
+Есть и движок внутри программы: `npm run tauri build -- --features embedded-llama`. Он держит модель в памяти, но собирается без AVX и считает заметно медленнее. Нужны LLVM (libclang), CMake и Rust 1.99.1.
 
 Переменная `SILENIUM_DATA_DIR` меняет папку с данными, например для проверок.
 
