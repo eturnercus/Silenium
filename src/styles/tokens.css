@@ -1,0 +1,104 @@
+/* Цвета. Основа — тон фотобумаги после селенового тонера: тёплые серо-сливовые тени и серебро.
+   --live — янтарный лабораторный фонарь: им отмечено только то, что работает прямо сейчас. */
+:root {
+  color-scheme: dark;
+  --bg: #1a171d;
+  --panel: #221e26;
+  --raised: #2b2630;
+  --field: #352f3b;
+  --line: #3c3543;
+  --line-strong: #584f60;
+  --text: #f0ecf2;
+  --text-2: #bdb4c2;
+  --text-3: #968c9c;
+  --accent: #e0b6ca;
+  --on-accent: #3b1529;
+  --accent-soft: #4a2a3b;
+  --on-accent-soft: #ffdcea;
+  --live: #ffa35c;
+  --live-soft: rgba(255, 163, 92, 0.14);
+  --good: #8fd3a8;
+  --good-soft: rgba(143, 211, 168, 0.14);
+  --warn: #f0cb74;
+  --warn-soft: rgba(240, 203, 116, 0.14);
+  --bad: #ff9d94;
+  --bad-soft: rgba(255, 157, 148, 0.13);
+  --shade: 0 12px 32px rgba(8, 4, 10, 0.45);
+  --scrollbar-thumb: rgba(190, 175, 198, 0.28);
+  --scrollbar-thumb-hover: rgba(190, 175, 198, 0.48);
+
+  --r-s: 6px;
+  --r-m: 10px;
+  --r-l: 16px;
+  --app-font-size: 14px;
+  --mono: "Cascadia Mono", "SF Mono", Consolas, "DejaVu Sans Mono", monospace;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #ece9ed;
+  --panel: #f7f5f8;
+  --raised: #ffffff;
+  --field: #ffffff;
+  --line: #dad4dd;
+  --line-strong: #b3a9b8;
+  --text: #241d28;
+  --text-2: #574d5c;
+  --text-3: #6f6475;
+  --accent: #7c2d55;
+  --on-accent: #ffffff;
+  --accent-soft: #f0d8e4;
+  --on-accent-soft: #561437;
+  --live: #b04a00;
+  --live-soft: rgba(204, 92, 10, 0.12);
+  --good: #1f6b3d;
+  --good-soft: rgba(31, 107, 61, 0.11);
+  --warn: #7a5500;
+  --warn-soft: rgba(173, 122, 0, 0.14);
+  --bad: #ae2a20;
+  --bad-soft: rgba(174, 42, 32, 0.09);
+  --shade: 0 12px 32px rgba(50, 35, 55, 0.16);
+  --scrollbar-thumb: rgba(70, 55, 78, 0.28);
+  --scrollbar-thumb-hover: rgba(70, 55, 78, 0.48);
+}
+
+[data-theme="oled"] {
+  --bg: #000000;
+  --panel: #0c0a0d;
+  --raised: #161318;
+  --field: #1f1b22;
+  --line: #2b2530;
+  --line-strong: #4a4150;
+}
+
+[data-theme="midnight"] {
+  --bg: #0e1422;
+  --panel: #151d2e;
+  --raised: #1d273b;
+  --field: #263148;
+  --line: #2b3750;
+  --line-strong: #485778;
+  --text: #ebf0fa;
+  --text-2: #b2bed4;
+  --text-3: #8795b0;
+  --accent: #a6c4ff;
+  --on-accent: #0c2656;
+  --accent-soft: #223d70;
+  --on-accent-soft: #dbe7ff;
+}
+
+[data-theme="aurora"] {
+  --bg: #0d1a1c;
+  --panel: #142427;
+  --raised: #1b2f32;
+  --field: #243b3f;
+  --line: #2a4246;
+  --line-strong: #48686d;
+  --text: #e8f4f4;
+  --text-2: #aec7c8;
+  --text-3: #82a0a2;
+  --accent: #8fdcd5;
+  --on-accent: #06302d;
+  --accent-soft: #1d4a48;
+  --on-accent-soft: #c9f5f0;
+}

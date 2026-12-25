@@ -1,32 +1,20 @@
+import { useEffect, useState } from "react";
 import { Toggle } from "./Toggle";
 import { Slider } from "./Slider";
 
 export function SettingToggle({
-  title, desc, value, onChange, innovationHint,
+  title, desc, value, onChange,
 }: {
   title: string;
   desc?: string;
   value: boolean;
   onChange: (v: boolean) => void;
-  /** Show ! tooltip for experimental Silenium features */
-  innovationHint?: boolean;
 }) {
-  const hint = desc || title;
   return (
     <div className="setting-row">
       <div className="setting-info">
         <div className="setting-title">
           {title}
-          {innovationHint && (
-            <span
-              className="badge badge-innovation feature-hint-badge"
-              style={{ marginLeft: 8 }}
-              title={hint}
-              aria-label={hint}
-            >
-              !
-            </span>
-          )}
         </div>
         {desc && <div className="setting-desc">{desc}</div>}
       </div>
@@ -36,8 +24,17 @@ export function SettingToggle({
 }
 
 export function SettingNumber({
-  title, desc, value, onChange, min, max, step,
+  title, desc, value, onChange, min = -Infinity, max = Infinity, step,
 }: { title: string; desc?: string; value: number; onChange: (v: number) => void; min?: number; max?: number; step?: number }) {
+  // Пока поле редактируют, в нём может быть пусто или промежуточное число.
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const commit = () => {
+    const n = Number(text);
+    const next = text.trim() && Number.isFinite(n) ? Math.min(max, Math.max(min, step ? n : Math.round(n))) : value;
+    setText(String(next));
+    if (next !== value) onChange(next);
+  };
   return (
     <div className="setting-row">
       <div className="setting-info">
@@ -45,9 +42,14 @@ export function SettingNumber({
         {desc && <div className="setting-desc">{desc}</div>}
       </div>
       <div className="setting-control">
-        <input type="number" value={value} min={min} max={max} step={step}
-          onChange={(e) => onChange(Number(e.target.value))}
-          style={{ width: 100, textAlign: "right" }} className="mono" />
+        <input type="number" value={text} min={min} max={max} step={step} aria-label={title}
+          onChange={(e) => {
+            setText(e.target.value);
+            const n = Number(e.target.value);
+            if (e.target.value && Number.isInteger(n) && n >= min && n <= max) onChange(n);
+          }}
+          onBlur={commit}
+          style={{ width: 120, textAlign: "right" }} className="mono" />
       </div>
     </div>
   );
@@ -80,7 +82,7 @@ export function SettingSelect({
         {desc && <div className="setting-desc">{desc}</div>}
       </div>
       <div className="setting-control">
-        <select value={value} onChange={(e) => onChange(e.target.value)} style={{ minWidth: 160 }}>
+        <select aria-label={title} value={value} onChange={(e) => onChange(e.target.value)} style={{ minWidth: 160 }}>
           {opts.map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}
         </select>
       </div>
@@ -96,14 +98,10 @@ export function SettingText({
       <label className="label">{title}</label>
       {desc && <div className="field-hint" style={{ marginBottom: 8 }}>{desc}</div>}
       {multiline ? (
-        <textarea value={value} onChange={(e) => onChange(e.target.value)} rows={3} style={{ width: "100%" }} />
+        <textarea aria-label={title} value={value} onChange={(e) => onChange(e.target.value)} rows={3} style={{ width: "100%" }} />
       ) : (
-        <input type="text" value={value} onChange={(e) => onChange(e.target.value)} style={{ width: "100%" }} />
+        <input aria-label={title} type="text" value={value} onChange={(e) => onChange(e.target.value)} style={{ width: "100%" }} />
       )}
     </div>
   );
-}
-
-export function SectionTitle({ children }: { children: React.ReactNode }) {
-  return <div className="setting-section-title">{children}</div>;
 }

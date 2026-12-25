@@ -1,6 +1,6 @@
 [package]
 name = "silenium"
-version = "1.0.0"
+version = "1.1.0"
 description = "Silenium — локальный AI-рантайм (© 2026 eturnercus)"
 authors = ["eturnercus"]
 license-file = "../LICENSE"
@@ -8,38 +8,43 @@ edition = "2021"
 
 [lib]
 name = "silenium_lib"
-crate-type = ["lib", "cdylib", "staticlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [features]
-default = ["embedded-llama"]
-embedded-llama = ["dep:llama-cpp-4", "dep:encoding_rs"]
+# Встроенный движок собирается без AVX и в несколько раз медленнее официального llama.cpp,
+# который едет в установщике и сам выбирает код под процессор.
+default = []
+embedded-llama = ["dep:llama-cpp-4"]
 
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
-tauri-plugin-fs = "2"
-tauri-plugin-shell = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "socks"] }
 parking_lot = "0.12"
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "6"
-thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 sha2 = "0.10"
 base64 = "0.22"
 urlencoding = "2"
-llama-cpp-4 = { version = "0.3.1", features = ["openmp", "prebuilt"], optional = true }
-encoding_rs = { version = "0.8.35", optional = true }
+# Без dynamic-link: движок внутри программы, иначе установщик остаётся без его библиотек.
+llama-cpp-4 = { version = "0.3.1", default-features = false, optional = true }
+encoding_rs = "0.8.35"
 url = "2.5.8"
-zip = "2.2"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+chacha20poly1305 = "0.10"
+regex = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 
 [profile.release]
 lto = true

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, NetworkLog } from "../api/tauri";
-import { Tooltip } from "./ui/Tooltip";
+import { useAppStore } from "../store/appStore";
 import { PageIntro } from "./ui/PageIntro";
 import { EmptyState } from "./ui/EmptyState";
 import { isTauri } from "../api/browserFallback";
@@ -13,10 +13,22 @@ export function NetworkView() {
   const [tab, setTab] = useState<"http" | "audit">("http");
   const [searchQ, setSearchQ] = useState("");
   const [searching, setSearching] = useState(false);
+  const [result, setResult] = useState("");
+
+  const chats = useAppStore((s) => s.chats);
+  const groups = useAppStore((s) => s.settings?.agentGroups);
+
+  /** Кто отправил запрос: агент, чат или никто из них. */
+  const who = (log: NetworkLog) => {
+    const agent = groups?.flatMap((g) => g.members).find((m) => m.id === log.agentId);
+    const chat = chats.find((c) => c.id === log.chatId);
+    return [agent?.name ?? log.agentId, chat?.title].filter(Boolean).join(", ");
+  };
 
   const refresh = () => {
+    if (!isTauri()) return;
     api.getNetworkLogs().then(setLogs).catch(() => {});
-    if (isTauri()) api.getAuditLogs(150).then(setAudit).catch(() => {});
+    api.getAuditLogs(150).then(setAudit).catch(() => {});
   };
 
   useEffect(() => {
@@ -29,71 +41,59 @@ export function NetworkView() {
     if (!searchQ.trim()) return;
     setSearching(true);
     try {
-      await api.webSearch(searchQ);
-    } catch { /* logged */ }
+      setResult(await api.webSearch(searchQ));
+    } catch (e) {
+      setResult(String(e));
+    }
     refresh();
     setSearching(false);
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      <div className="network-header">
-        <PageIntro title={t("network.title")} description={t("network.pageIntro")} />
-        <div className="m3-tabs" style={{ marginBottom: 12 }}>
-          <button type="button" className={`m3-tab ${tab === "http" ? "active" : ""}`} onClick={() => setTab("http")}>
-            HTTP / API
-          </button>
-          <button type="button" className={`m3-tab ${tab === "audit" ? "active" : ""}`} onClick={() => setTab("audit")}>
-            {t("network.audit")}
+    <div className="page">
+      <PageIntro description={t("network.pageIntro")} />
+      <div className="form-row">
+        <label className="form-label" htmlFor="net-search">{t("network.ddgSearch")}</label>
+        <div className="row">
+          <input id="net-search" className="grow" value={searchQ} onChange={(e) => setSearchQ(e.target.value)}
+            placeholder={t("network.ddgPlaceholder")} onKeyDown={(e) => e.key === "Enter" && ddgSearch()} />
+          <button type="button" className="m3-filled-btn" onClick={ddgSearch} disabled={searching || !searchQ.trim()}>
+            {t(searching ? "network.searching" : "network.find")}
           </button>
         </div>
-        {tab === "http" && (
-          <>
-            <p className="form-hint network-ddg-hint">{t("network.ddgDesc")}</p>
-            <div style={{ display: "flex", gap: 8 }}>
-              <Tooltip text={t("network.ddgTip")}>
-                <input className="m3-input" style={{ flex: 1 }} value={searchQ} onChange={(e) => setSearchQ(e.target.value)}
-                  placeholder={t("network.ddgPlaceholder")} onKeyDown={(e) => e.key === "Enter" && ddgSearch()} />
-              </Tooltip>
-              <button type="button" className="m3-filled-btn" onClick={ddgSearch} disabled={searching}>{t("network.ddgSearch")}</button>
-            </div>
-          </>
-        )}
+        <p className="field-hint">{t("network.ddgDesc")}</p>
+        {result && <pre className="capture-text">{result}</pre>}
       </div>
-      <div className="scroll monitor-timeline" style={{ flex: 1 }}>
-        {tab === "http" ? (
-          logs.length === 0 ? (
-            <EmptyState icon="🌐" title={t("network.noLogsTitle")} description={t("network.noLogs")} />
-          ) : logs.map((log) => (
-            <div key={log.id} className={`monitor-event ${log.blocked ? "error" : ""}`}>
-              <span className="m3-chip" style={{ fontSize: 10 }}>{log.blocked ? t("network.blocked") : t("network.allowed")}</span>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 11, color: "var(--m3-outline)", marginBottom: 2 }}>
-                  {log.agentId && <span>🧩 {log.agentId} · </span>}
-                  {log.chatId && <span>💬 {log.chatId.slice(0, 12)} · </span>}
-                  {log.method}
-                </div>
-                <div style={{ fontSize: 12, fontWeight: 600 }}>{log.url}</div>
-                {log.blockReason && <div style={{ color: "var(--m3-error)", fontSize: 11 }}>{log.blockReason}</div>}
-                {log.responsePreview && (
-                  <pre style={{ fontSize: 11, color: "var(--m3-outline)", marginTop: 4, whiteSpace: "pre-wrap", maxHeight: 80, overflow: "hidden" }}>
-                    {log.responsePreview}
-                  </pre>
-                )}
-              </div>
-              <span style={{ fontSize: 11, color: "var(--m3-outline)" }}>{log.durationMs}ms</span>
-            </div>
-          ))
-        ) : audit.length === 0 ? (
-          <EmptyState icon="📋" title={t("network.noAuditTitle")} description={t("network.noAudit")} />
-        ) : (
-          audit.map((line, i) => (
-            <div key={i} className="monitor-event">
-              <pre style={{ fontSize: 11, whiteSpace: "pre-wrap", margin: 0, flex: 1 }}>{line}</pre>
-            </div>
-          ))
-        )}
+
+      <div className="m3-tabs">
+        <button type="button" className={`m3-tab ${tab === "http" ? "active" : ""}`} onClick={() => setTab("http")}>{t("network.requests")}</button>
+        <button type="button" className={`m3-tab ${tab === "audit" ? "active" : ""}`} onClick={() => setTab("audit")}>{t("network.audit")}</button>
       </div>
+      {tab === "http" && logs.length === 0 && (
+        <EmptyState icon="network" title={t("network.noLogsTitle")} description={t("network.noLogs")} />
+      )}
+      {tab === "http" && logs.map((log) => (
+        <div key={log.id} className="log-row">
+          <span className="log-time">{new Date(log.timestamp).toLocaleTimeString()}</span>
+          <div className="grow">
+            <div className="log-url">{log.url}</div>
+            <div className="log-meta">
+              {[who(log), log.method, log.status, `${log.durationMs} ${t("network.ms")}`].filter(Boolean).join(", ")}
+            </div>
+            {log.blockReason && <div className="field-error">{log.blockReason}</div>}
+            {log.responsePreview && <pre>{log.responsePreview}</pre>}
+          </div>
+          <span className={`badge ${log.blocked ? "badge-red" : "badge-green"}`} style={{ alignSelf: "flex-start" }}>
+            {t(log.blocked ? "network.blocked" : "network.allowed")}
+          </span>
+        </div>
+      ))}
+      {tab === "audit" && audit.length === 0 && (
+        <EmptyState icon="network" title={t("network.noAuditTitle")} description={t("network.noAudit")} />
+      )}
+      {tab === "audit" && audit.map((line, i) => (
+        <div key={i} className="log-row"><span className="grow">{line}</span></div>
+      ))}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ChatMessage } from "../../store/appStore";
-import { sanitizeLlmOutput } from "../../utils/sanitizeLlm";
+import { Icon } from "../ui/Icon";
+import { useAppStore, type ChatMessage } from "../../store/appStore";
 
 const META_LABELS: Record<string, string> = {
   modelId: "chat.meta.model",
@@ -28,7 +28,7 @@ export function MessageBubble({ message }: { message: ChatMessage }) {
   const prompt = message.promptTokens;
   const hasAttachments = Boolean(message.attachments?.length);
 
-  const displayContent = sanitizeLlmOutput(message.content || "");
+  const showTokens = useAppStore((s) => s.settings?.ui?.showTokenCounter !== false);
 
   const hasProps =
     (isAssistant &&
@@ -44,50 +44,43 @@ export function MessageBubble({ message }: { message: ChatMessage }) {
     return path ? t(path) : key;
   };
 
+  const summary = [
+    isUser && hasAttachments && `${t("chat.attachments")}: ${message.attachments!.length}`,
+    message.cancelled && t("chat.stopped"),
+    isAssistant && message.latencyMs != null && t("chat.seconds", { n: (message.latencyMs / 1000).toFixed(1) }),
+    isAssistant && showTokens && completion != null && `${completion} ${t("chat.tokensOut")}`,
+  ].filter(Boolean).join(", ");
+
+  // Пустой ответ в работе: вместо него видна строка ожидания.
+  if (message.streaming && !message.content && !message.thinking) return null;
+
   return (
     <div className={`bubble-row ${message.role}`}>
-      <div className="bubble-avatar">
-        {isUser ? "👤" : message.agentName ? "🧩" : "🤖"}
-      </div>
-      <div className="bubble">
-        {hasProps && (
-          <button
-            type="button"
-            className="bubble-meta-toggle"
-            onClick={() => setOpen((v) => !v)}
-            aria-expanded={open}
-          >
-            <span className="mono">
-              {open ? "▼" : "▶"} {t("chat.messageProps")}
-              {message.streaming && ` · ${t("chat.generatingShort")}`}
-              {!message.streaming && isAssistant && completion != null &&
-                ` · ${completion} ${t("chat.tokensOut")}`}
-              {message.latencyMs != null && !message.streaming && isAssistant &&
-                ` · ${message.latencyMs}ms`}
-              {message.cancelled && ` · ${t("chat.stopped")}`}
-              {isUser && hasAttachments &&
-                ` · ${message.attachments!.length} ${t("chat.attachmentsCount")}`}
-            </span>
-            {message.agentName && (
-              <span className="badge badge-purple" style={{ marginLeft: 8 }}>
-                {message.agentName}
-              </span>
-            )}
+      <div className={`bubble${message.error ? " bubble-error" : ""}`}>
+        {message.agentName && <div className="bubble-author"><Icon name="agents" />{message.agentName}</div>}
+        {message.thinking && (
+          <details className="thinking-block" open={message.streaming}>
+            <summary>{t("chat.thinking")}</summary>
+            <pre className="thinking-text">{message.thinking}</pre>
+          </details>
+        )}
+        <div className="bubble-text">
+          {message.content || (message.cancelled ? t("chat.stopped") : "")}
+          {message.streaming && <span className="stream-cursor" />}
+        </div>
+        {hasProps && !message.streaming && (
+          <button type="button" className="bubble-meta-toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+            <Icon name="chevron" />{summary || t("chat.messageProps")}
           </button>
         )}
         {open && hasProps && (
           <div className="bubble-meta-panel">
             {isUser && hasAttachments && (
-              <div className="attachment-list">
+              <div>
                 <strong>{t("chat.attachments")}:</strong>
                 <ul>
                   {message.attachments!.map((a, i) => (
-                    <li key={i}>
-                      {a.name}{" "}
-                      <span className="mono">
-                        ({a.mimeType}, {(a.sizeBytes / 1024).toFixed(1)} KB)
-                      </span>
-                    </li>
+                    <li key={i}>{a.name} ({a.mimeType}, {(a.sizeBytes / 1024).toFixed(1)} KB)</li>
                   ))}
                 </ul>
               </div>
@@ -123,16 +116,6 @@ export function MessageBubble({ message }: { message: ChatMessage }) {
               )}
           </div>
         )}
-        {message.thinking && (
-          <details className="thinking-block" open={message.streaming}>
-            <summary>{t("chat.thinking")}</summary>
-            <pre className="thinking-text">{message.thinking}</pre>
-          </details>
-        )}
-        <div className="bubble-text">
-          {displayContent}
-          {message.streaming && <span className="stream-cursor">▍</span>}
-        </div>
       </div>
     </div>
   );

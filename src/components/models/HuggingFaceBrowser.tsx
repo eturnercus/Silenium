@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api/tauri";
 import { Tooltip } from "../ui/Tooltip";
 import { isTauri } from "../../api/browserFallback";
+import { Icon } from "../ui/Icon";
+import { useModels } from "../../hooks/useModels";
 
 interface HfModel {
   id: string;
@@ -14,9 +16,11 @@ type DlState = "idle" | "downloading" | "ok" | "error";
 
 export function HuggingFaceBrowser({ onDownloaded }: { onDownloaded?: () => void }) {
   const { t } = useTranslation();
-  const [query, setQuery] = useState("gguf");
+  const { progress } = useModels();
+  const [query, setQuery] = useState("");
   const [models, setModels] = useState<HfModel[]>([]);
   const [loading, setLoading] = useState(false);
+  const [searched, setSearched] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [status, setStatus] = useState<Record<string, DlState>>({});
   const [messages, setMessages] = useState<Record<string, string>>({});
@@ -26,14 +30,7 @@ export function HuggingFaceBrowser({ onDownloaded }: { onDownloaded?: () => void
     setSearchError(null);
     try {
       if (isTauri()) {
-        const data = await api.searchHuggingfaceModels(query, 24);
-        const sorted = [...data].sort((a, b) => {
-          const aGguf = (a.tags || []).some((t) => t.toLowerCase().includes("gguf"));
-          const bGguf = (b.tags || []).some((t) => t.toLowerCase().includes("gguf"));
-          if (aGguf !== bGguf) return aGguf ? -1 : 1;
-          return (b.downloads ?? 0) - (a.downloads ?? 0);
-        });
-        setModels(sorted);
+        setModels(await api.searchHuggingfaceModels(query, 24));
       } else {
         setModels([]);
         setSearchError(t("models.hfTauriOnly"));
@@ -43,29 +40,17 @@ export function HuggingFaceBrowser({ onDownloaded }: { onDownloaded?: () => void
       setModels([]);
     }
     setLoading(false);
+    setSearched(true);
   };
-
-  useEffect(() => {
-    if (isTauri()) search();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const download = async (repo: string) => {
     setStatus((s) => ({ ...s, [repo]: "downloading" }));
     setMessages((s) => ({ ...s, [repo]: t("models.downloading") }));
     try {
       const result = await api.downloadHuggingfaceModel(repo);
-      if (result.success && result.verified) {
-        setStatus((s) => ({ ...s, [repo]: "ok" }));
-        setMessages((s) => ({
-          ...s,
-          [repo]: `${result.message} (${(result.bytesDownloaded / 1048576).toFixed(1)} MB)`,
-        }));
-        onDownloaded?.();
-      } else {
-        setStatus((s) => ({ ...s, [repo]: "error" }));
-        setMessages((s) => ({ ...s, [repo]: result.message }));
-      }
+      setStatus((s) => ({ ...s, [repo]: "ok" }));
+      setMessages((s) => ({ ...s, [repo]: result.message }));
+      onDownloaded?.();
     } catch (e) {
       setStatus((s) => ({ ...s, [repo]: "error" }));
       setMessages((s) => ({ ...s, [repo]: String(e) }));
@@ -94,7 +79,7 @@ export function HuggingFaceBrowser({ onDownloaded }: { onDownloaded?: () => void
         </div>
         {searchError && <p className="field-error">{searchError}</p>}
       </div>
-      {models.length === 0 && !loading && !searchError && (
+      {searched && models.length === 0 && !loading && !searchError && (
         <p className="form-hint">{t("models.hfEmpty")}</p>
       )}
       {models.map((m) => {
@@ -106,9 +91,9 @@ export function HuggingFaceBrowser({ onDownloaded }: { onDownloaded?: () => void
               <div className="form-hint hf-model-tags">
                 {m.downloads?.toLocaleString()} {t("models.downloads")}
                 {(m.tags || []).some((tag) => tag.toLowerCase().includes("gguf")) && (
-                  <span className="m3-chip hf-gguf-chip">GGUF</span>
+                  <span className="badge badge-blue">GGUF</span>
                 )}
-                · {(m.tags || []).slice(0, 4).join(", ")}
+                {(m.tags || []).slice(0, 4).join(", ")}
               </div>
               {messages[m.id] && <div className={`hf-status hf-status-${st}`}>{messages[m.id]}</div>}
             </div>
@@ -118,7 +103,7 @@ export function HuggingFaceBrowser({ onDownloaded }: { onDownloaded?: () => void
               disabled={st === "downloading"}
               onClick={() => download(m.id)}
             >
-              {st === "downloading" ? t("models.downloading") : st === "ok" ? "✓" : t("models.download")}
+              {st === "downloading" ? `${Math.round((progress[m.id] ?? 0) * 100)}%` : st === "ok" ? <Icon name="check" /> : t("models.download")}
             </button>
           </div>
         );

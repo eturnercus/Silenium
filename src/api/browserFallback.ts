@@ -1,4 +1,4 @@
-import type { AppSettings, ModelInfo } from "./tauri";
+import type { AppSettings, ChatResponse, ModelInfo } from "./tauri";
 
 const SETTINGS_KEY = "silenium-browser-settings";
 
@@ -19,9 +19,9 @@ function baseSettings(): AppSettings {
     ui: {},
     advanced: {},
     globalMessageInjection: {},
-    perChatOverrides: {},
+    innovation: {},
+    security: {},
     agentGroups: [],
-    customModels: [],
   };
 }
 
@@ -48,22 +48,16 @@ export function browserListModels(): ModelInfo[] {
   }];
 }
 
-export function browserSendChat(message: string): {
-  content: string;
-  tokensUsed: number;
-  promptTokens: number;
-  completionTokens: number;
-  latencyMs: number;
-  maxTokensLimit: number;
-} {
-  const promptTokens = Math.max(1, Math.round(message.length / 4));
-  const completionTokens = 24;
+export function browserSendChat(message: string): ChatResponse {
   return {
     content: `Превью без Tauri: для реального ответа модели запустите собранное приложение. Вы написали: «${message.slice(0, 200)}»`,
-    tokensUsed: completionTokens,
-    promptTokens,
-    completionTokens,
-    latencyMs: 12,
-    maxTokensLimit: 512,
+    promptTokens: 0,
+    completionTokens: 0,
+    latencyMs: 0,
+    memoryRecalled: 0,
+    injectionApplied: false,
+    modelId: "default",
+    maxTokensLimit: 0,
+    cancelled: false,
   };
 }

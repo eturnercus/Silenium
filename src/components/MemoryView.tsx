@@ -1,103 +1,120 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../store/appStore";
 import { api, LtmEntry, StmEntry } from "../api/tauri";
+import { isTauri } from "../api/browserFallback";
 
 export function MemoryView() {
   const { t } = useTranslation();
-  const { chats, activeChatId } = useAppStore();
+  const chats = useAppStore((s) => s.chats);
+  const activeChatId = useAppStore((s) => s.activeChatId);
+  const [chatId, setChatId] = useState(activeChatId ?? chats[0]?.id ?? "");
+  const [toChat, setToChat] = useState("");
   const [stm, setStm] = useState<StmEntry[]>([]);
   const [ltm, setLtm] = useState<LtmEntry[]>([]);
-  const [fromChat, setFromChat] = useState("");
-  const [toChat, setToChat] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [note, setNote] = useState("");
 
-  const chatId = activeChatId || chats[0]?.id || "";
-
-  useEffect(() => {
-    if (chatId) {
-      api.getMemoryStm(chatId).then(setStm).catch(() => {});
-      api.getMemoryLtm(chatId).then(setLtm).catch(() => {});
+  const load = useCallback(async () => {
+    if (!chatId || !isTauri()) return;
+    try {
+      const [s, l] = await Promise.all([api.getMemoryStm(chatId), api.getMemoryLtm(chatId)]);
+      setStm(s);
+      setLtm(l);
+      setPicked(new Set());
+    } catch (e) {
+      setNote(String(e));
     }
   }, [chatId]);
 
-  const transfer = async () => {
-    if (!fromChat || !toChat || ltm.length === 0) return;
-    const ids = ltm.filter((e) => e.transferable).map((e) => e.id);
-    await api.transferMemory({
-      entryIds: ids.slice(0, 3),
-      fromChat,
-      toChat,
-      fromModel: "default",
-      toModel: "default",
-      memoryType: "long_term",
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const toggle = (id: string) =>
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
     });
-    api.getMemoryLtm(toChat).then(setLtm);
+
+  const transfer = async () => {
+    try {
+      const { moved } = await api.transferMemory([...picked], toChat);
+      setNote(t("memory.moved", { count: moved }));
+      await load();
+    } catch (e) {
+      setNote(String(e));
+    }
   };
 
   const consolidate = async () => {
-    if (!chatId) return;
-    await api.consolidateMemory(chatId, "default");
-    api.getMemoryLtm(chatId).then(setLtm);
-    api.getMemoryStm(chatId).then(setStm);
+    try {
+      const model = chats.find((c) => c.id === chatId)?.modelId ?? "";
+      const entry = await api.consolidateMemory(chatId, model);
+      setNote(t(entry ? "memory.consolidated" : "memory.nothingToConsolidate"));
+      await load();
+    } catch (e) {
+      setNote(String(e));
+    }
   };
 
   return (
-    <div className="memory-view">
-      <h2>{t("memory.title")}</h2>
-      <p className="page-intro-desc memory-intro">{t("memory.pageIntro")}</p>
+    <div className="page">
+      <p className="page-intro page-intro-desc">{t("memory.pageIntro")}</p>
+      <ChatSelect label={t("memory.fromChat")} value={chatId} chats={chats} onChange={setChatId} />
+      {note && <p className="field-hint" role="status">{note}</p>}
       <div className="memory-grid">
         <div className="card">
           <h3>{t("memory.stm")}</h3>
-          <div className="scroll-y" style={{ maxHeight: 300 }}>
-            {stm.length === 0 ? <p className="empty">{t("network.noLogs")}</p> : stm.map((e, i) => (
+          <div className="scroll-y memory-list">
+            {stm.length === 0 ? <p className="field-hint">{t("memory.empty")}</p> : stm.map((e, i) => (
               <div key={i} className="mem-entry">
-                <span className="badge badge-blue">{e.role}</span>
+                <span className="badge badge-blue">{t(`memory.role.${e.role}`, { defaultValue: e.role })}</span>
                 <p>{e.content.slice(0, 200)}</p>
-                <small>{e.tokens} tokens</small>
+                <small>≈ {e.tokens} {t("memory.tokens")}</small>
               </div>
             ))}
           </div>
-          <button className="btn-secondary" onClick={consolidate} style={{ marginTop: 8 }}>{t("memory.consolidate")}</button>
+          <button type="button" className="btn btn-secondary" onClick={consolidate} disabled={stm.length === 0}>
+            {t("memory.consolidate")}
+          </button>
         </div>
         <div className="card">
           <h3>{t("memory.ltm")}</h3>
-          <div className="scroll-y" style={{ maxHeight: 300 }}>
-            {ltm.length === 0 ? <p className="empty">{t("network.noLogs")}</p> : ltm.map((e) => (
-              <div key={e.id} className="mem-entry">
-                <p>{e.content.slice(0, 200)}</p>
-                <small>importance: {e.importance} {e.transferable ? "↔" : "🔒"}</small>
-              </div>
+          <div className="scroll-y memory-list">
+            {ltm.length === 0 ? <p className="field-hint">{t("memory.empty")}</p> : ltm.map((e) => (
+              <label key={e.id} className="mem-entry mem-pick">
+                <input type="checkbox" checked={picked.has(e.id)} disabled={!e.transferable} onChange={() => toggle(e.id)} />
+                <span>
+                  <p>{e.content.slice(0, 200)}</p>
+                  <small>{t("memory.importance")}: {Math.round(e.importance * 100)}%</small>
+                </span>
+              </label>
             ))}
           </div>
-        </div>
-        <div className="card">
-          <h3>{t("memory.transfer")}</h3>
-          <TextSelect label={t("memory.fromChat")} value={fromChat} options={chats.map((c) => c.id)} onChange={setFromChat} />
-          <TextSelect label={t("memory.toChat")} value={toChat} options={chats.map((c) => c.id)} onChange={setToChat} />
-          <button className="btn-primary" onClick={transfer}>{t("memory.transfer")}</button>
+          <ChatSelect label={t("memory.toChat")} value={toChat} chats={chats.filter((c) => c.id !== chatId)} onChange={setToChat} />
+          <button type="button" className="btn btn-primary" onClick={transfer} disabled={!toChat || toChat === chatId || picked.size === 0}>
+            {t("memory.transfer")} ({picked.size})
+          </button>
         </div>
       </div>
-      <style>{`
-        .memory-view { padding: 16px; overflow-y: auto; height: 100%; }
-        h2 { margin-bottom: 16px; }
-        .memory-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
-        h3 { margin-bottom: 12px; font-size: 14px; }
-        .mem-entry { padding: 8px 0; border-bottom: 1px solid var(--border); }
-        .mem-entry p { margin: 4px 0; font-size: 13px; line-height: 1.4; }
-        .empty { color: var(--text2); font-size: 13px; }
-      `}</style>
     </div>
   );
 }
 
-function TextSelect({ label, value, options, onChange }: { label: string; value: string; options: string[]; onChange: (v: string) => void }) {
+function ChatSelect({ label, value, chats, onChange }: {
+  label: string; value: string; chats: { id: string; title: string }[]; onChange: (v: string) => void;
+}) {
   return (
     <div className="field">
-      <label className="label">{label}</label>
-      <select value={value} onChange={(e) => onChange(e.target.value)} style={{ width: "100%" }}>
-        <option value="">—</option>
-        {options.map((o) => <option key={o} value={o}>{o}</option>)}
-      </select>
+      <label className="label">
+        {label}
+        <select className="m3-input" value={value} onChange={(e) => onChange(e.target.value)}>
+          <option value="">—</option>
+          {chats.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+        </select>
+      </label>
     </div>
   );
 }

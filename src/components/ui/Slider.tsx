@@ -10,7 +10,7 @@ interface SliderProps {
 }
 
 export function Slider({ value, onChange, min = 0, max = 100, step = 1, showValue }: SliderProps) {
-  const pct = ((value - min) / (max - min)) * 100;
+  const fill = Math.min(1, Math.max(0, (value - min) / (max - min)));
   return (
     <div className="nf-slider-wrap">
       <input
@@ -21,7 +21,7 @@ export function Slider({ value, onChange, min = 0, max = 100, step = 1, showValu
         step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        style={{ "--pct": `${pct}%` } as React.CSSProperties}
+        style={{ "--fill": fill } as React.CSSProperties}
       />
       {showValue && <span className="nf-slider-val mono">{value}</span>}
     </div>

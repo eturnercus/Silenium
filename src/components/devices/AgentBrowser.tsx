@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { SyntheticEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api/tauri";
 import { useDesktopAgent } from "../../hooks/useDesktopAgent";
@@ -18,22 +18,17 @@ export function AgentBrowser() {
 
   const browser = state?.browser;
   const mouse = state?.virtualMouse;
-  const webview = state?.webview;
-  const liveOn = webview?.liveEnabled ?? false;
+  const liveOn = state?.webview.liveEnabled ?? false;
 
-  useEffect(() => {
-    const onMsg = (ev: MessageEvent) => {
-      const data = ev.data as { type?: string; href?: string };
-      if (data?.type !== "silenium-agent-click" || !data.href) return;
-      setBusy(true);
-      api
-        .browserNavigateInApp(data.href)
-        .catch((e) => setError(String(e)))
-        .finally(() => setBusy(false));
-    };
-    window.addEventListener("message", onMsg);
-    return () => window.removeEventListener("message", onMsg);
-  }, []);
+  // Скрипты на странице запрещены, поэтому нажатия на ссылки ловит само окно программы.
+  const onFrameLoad = (e: SyntheticEvent<HTMLIFrameElement>) => {
+    e.currentTarget.contentDocument?.addEventListener("click", (event) => {
+      const link = (event.target as Element | null)?.closest?.("a");
+      if (!link) return;
+      event.preventDefault();
+      if (/^https?:/.test(link.href)) void navigate(link.href);
+    });
+  };
 
   const navigate = async (url: string) => {
     setBusy(true);
@@ -89,14 +84,9 @@ export function AgentBrowser() {
           <h3>{t("devices.agentBrowser.title")}</h3>
           <p className="field-hint">{t("devices.agentBrowser.dualMouseHint")}</p>
         </div>
-        <div className="agent-browser-badges">
-          <span className={`badge ${state?.dualMouseEnabled ? "badge-purple" : "badge-red"}`}>
-            {state?.dualMouseEnabled ? t("devices.agentBrowser.aiMouseOn") : t("devices.agentBrowser.aiMouseOff")}
-          </span>
           <span className={`badge ${liveOn ? "badge-green" : "badge-blue"}`}>
             {liveOn ? t("devices.agentBrowser.liveOn") : t("devices.agentBrowser.liveOff")}
           </span>
-        </div>
       </div>
 
       <div className="agent-browser-bar">
@@ -105,9 +95,9 @@ export function AgentBrowser() {
           value={urlInput}
           onChange={(e) => setUrlInput(e.target.value)}
           placeholder={t("devices.agentBrowser.urlPh")}
-          onKeyDown={(e) => e.key === "Enter" && (urlInput.includes(".") ? navigate(urlInput) : search())}
+          onKeyDown={(e) => e.key === "Enter" && (/^\S+\.\S+$/.test(urlInput.trim()) ? navigate(urlInput) : search())}
         />
-        <button type="button" className="m3-tonal-btn" disabled={busy} onClick={() => navigate(urlInput)}>
+        <button type="button" className="m3-tonal-btn" disabled={busy || !urlInput.trim()} onClick={() => navigate(urlInput)}>
           {t("devices.agentBrowser.go")}
         </button>
         <button type="button" className="m3-tonal-btn" disabled={busy} onClick={search}>
@@ -123,11 +113,8 @@ export function AgentBrowser() {
         )}
       </div>
 
-      {liveOn && webview?.lastAction && (
-        <p className="field-hint mono">{t("devices.agentBrowser.domAction")}: {webview.lastAction}</p>
-      )}
 
-      {error && <div className="agent-browser-error">{error}</div>}
+      {(error || browser?.status === "error") && <div className="agent-browser-error">{error || browser?.message}</div>}
 
       <div className="agent-browser-frame-wrap">
         <div className="agent-browser-status">
@@ -144,6 +131,7 @@ export function AgentBrowser() {
               className="agent-browser-iframe"
               sandbox="allow-same-origin"
               srcDoc={browser.htmlSrcdoc}
+              onLoad={onFrameLoad}
             />
           ) : (
             <div className="agent-browser-placeholder">{t("devices.agentBrowser.empty")}</div>
@@ -154,7 +142,7 @@ export function AgentBrowser() {
               style={{ left: `${mouse.x * 100}%`, top: `${mouse.y * 100}%` }}
               title={mouse.label || t("devices.agentBrowser.aiCursor")}
             >
-              <span className="agent-cursor-icon">◎</span>
+              <span className="agent-cursor-icon" />
               {mouse.label && <span className="agent-cursor-label">{mouse.label}</span>}
             </div>
           )}
@@ -170,8 +158,9 @@ export function AgentBrowser() {
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);
+                  setError("");
                   try {
-                    await api.browserClickInApp({ linkIndex: link.index });
+                    await api.browserClickInApp(link.index);
                   } catch (e) {
                     setError(String(e));
                   } finally {

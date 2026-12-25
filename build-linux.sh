@@ -154,6 +154,9 @@ if [[ "$CLEAN" -eq 1 ]]; then
   (cd src-tauri && cargo clean)
 fi
 
+info "llama.cpp для пакета..."
+bash scripts/download-llama-linux.sh || warn "llama.cpp не скачан: программа загрузит его сама при первом сообщении"
+
 info "Production-сборка Tauri (это может занять несколько минут)..."
 export CI="${CI:-false}"
 export CXX="${CXX:-g++}"

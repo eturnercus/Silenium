@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useAppStore } from "./store/appStore";
 import { api } from "./api/tauri";
 import { LanguagePicker } from "./components/LanguagePicker";
@@ -11,17 +11,22 @@ import { NetworkView } from "./components/NetworkView";
 import { AgentsView } from "./components/AgentsView";
 import { HelpView } from "./components/HelpView";
 import { DevicesView } from "./components/DevicesView";
+import { SkillsView } from "./components/SkillsView";
 import { ModelsView } from "./components/ModelsView";
 import i18n from "./i18n";
 import { createDefaultAgentGroup } from "./constants/defaultAgentGroup";
 import { useTheme } from "./hooks/useTheme";
-import { isTauri } from "./api/browserFallback";
+import { useChatStream } from "./hooks/useChatStream";
+import { useAgentStream } from "./hooks/useAgentStream";
+import { useAgentOrchestration } from "./hooks/useAgentOrchestration";
+import { useDownloadProgress } from "./hooks/useModels";
 
 function MainRouter() {
   const view = useAppStore((s) => s.activeView);
   switch (view) {
     case "chats": return <ChatView />;
     case "agents": return <AgentsView />;
+    case "skills": return <SkillsView />;
     case "models": return <ModelsView />;
     case "memory": return <MemoryView />;
     case "network": return <NetworkView />;
@@ -33,8 +38,13 @@ function MainRouter() {
 }
 
 export default function App() {
+  const [loadError, setLoadError] = useState("");
   const { phase, setPhase, setSettings, addChat, settings, loadChats } = useAppStore();
   useTheme();
+  useChatStream();
+  useAgentStream();
+  useAgentOrchestration();
+  useDownloadProgress();
 
   useEffect(() => {
     const init = async () => {
@@ -53,30 +63,23 @@ export default function App() {
           setPhase("app");
         }
 
-        if (useAppStore.getState().chats.length === 0) {
-          addChat();
-          const groups = s.agentGroups;
-          if (!groups || (groups as unknown[]).length === 0) {
-            const withGroup = { ...s, agentGroups: [createDefaultAgentGroup()] };
-            await api.updateSettings(withGroup as never);
-            setSettings(withGroup);
-          }
+        if (useAppStore.getState().chats.length === 0) addChat();
+        if (s.agentGroups.length === 0 && !s.firstRunCompleted) {
+          const withGroup = { ...s, agentGroups: [createDefaultAgentGroup(s.language === "en" ? "en" : "ru")] };
+          await api.updateSettings(withGroup);
+          setSettings(withGroup);
         }
 
-        if (isTauri()) {
-          try {
-            await api.ensureStarterModel();
-          } catch {
-            /* offline — user can download from chat properties */
-          }
-        }
-      } catch {
-        setPhase("language");
+      } catch (e) {
+        // Без настроек мастер первого запуска затёр бы их пустыми.
+        setLoadError(String(e));
+        setPhase("app");
       }
     };
     init();
   }, []);
 
+  if (loadError) return <div className="app-loading" role="alert">{loadError}</div>;
   if (phase === "language") return <LanguagePicker />;
   if (phase === "onboarding") return <Onboarding />;
   if (!settings) return <div className="app-loading">{i18n.t("app.loading")}</div>;

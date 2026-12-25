@@ -8,5 +8,5 @@ export function useTheme() {
 
   useEffect(() => {
     applyUiTheme(ui);
-  }, [ui.theme, ui.fontSize, ui.compactMode]);
+  }, [ui.theme, ui.fontSize, ui.compactMode, ui.animationsEnabled]);
 }

@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useAppStore } from "../store/appStore";
+import { chatHistory, useAppStore } from "../store/appStore";
 import { useModels } from "../hooks/useModels";
-import { useChatStream } from "../hooks/useChatStream";
 import { useChatScroll } from "../hooks/useChatScroll";
 import { MessageBubble } from "./chat/MessageBubble";
 import { ChatSettingsPanel } from "./chats/ChatSettingsPanel";
 import { api } from "../api/tauri";
 import { isTauri } from "../api/browserFallback";
-import { sanitizeLlmOutput } from "../utils/sanitizeLlm";
+import { readFile, TEXT_EXTENSIONS } from "../utils/files";
 import { MediaCapture, MediaAttachment } from "./chat/MediaCapture";
 import { EmptyState } from "./ui/EmptyState";
+import { Icon } from "./ui/Icon";
 
 export function ChatView() {
   const { t } = useTranslation();
@@ -22,21 +22,23 @@ export function ChatView() {
     finalizeStreamMessage,
     closeOrphanStreamMessages,
     setActiveGeneration,
+    activeGenerationChatId,
     settings,
   } = useAppStore();
-  useChatStream();
   const { models } = useModels();
   const [input, setInput] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const [attachments, setAttachments] = useState<MediaAttachment[]>([]);
 
   const chat = chats.find((c) => c.id === activeChatId);
+  // Состояние общее: после перехода на другую вкладку кнопка «Стоп» остаётся на месте.
+  const loading = activeGenerationChatId !== null;
+  const loadingHere = loading && activeGenerationChatId === chat?.id;
+  const maxMb = (settings?.devices?.maxAttachmentMb as number) ?? 25;
   const modelName = models.find((m) => m.id === chat?.modelId)?.name ?? chat?.modelId;
-  const agentGroup = (settings?.agentGroups as { id: string; name: string }[] | undefined)?.find(
-    (g) => g.id === chat?.agentGroupId
-  );
+  const agentGroup = settings?.agentGroups.find((g) => g.id === chat?.agentGroupId);
 
   useEffect(() => {
     setInput("");
@@ -50,46 +52,57 @@ export function ChatView() {
     chat?.messages[chat.messages.length - 1]?.content?.length,
   ]);
 
-  const streamOn =
-    isTauri() &&
-    Boolean(
-      (settings as { inference?: { streaming?: boolean }; innovation?: { thoughtStreaming?: boolean } } | null)
-        ?.inference?.streaming ||
-        (settings as { innovation?: { thoughtStreaming?: boolean } } | null)?.innovation?.thoughtStreaming
-    );
+  const streamOn = isTauri() && settings?.inference?.streaming !== false;
 
   const syncOverrides = async () => {
     if (!chat || !isTauri()) return;
-    await api.syncChatOverrides({
-      chatId: chat.id,
-      allowInternet: chat.permissions.internet,
-      stmEnabled: chat.permissions.stm,
-      ltmEnabled: chat.permissions.ltm,
-      agentGroupId: chat.agentGroupId,
-      workspacePath: chat.workspacePath,
+    const p = chat.permissions;
+    await api.syncChatOverrides(chat.id, {
+      allowInternet: p.internet,
+      stmEnabled: p.stm,
+      ltmEnabled: p.ltm,
+      screenEnabled: p.screen,
+      filesEnabled: p.files,
+      toolsEnabled: p.tools,
       ramLimitMb: chat.ramLimitMb,
+      workspacePath: chat.workspacePath,
       memoryAccess: chat.memoryAccess,
+      skills: chat.skills ?? [],
     });
   };
 
-  const handleStop = async () => {
-    if (!chat || !isTauri()) return;
-    if (chat.agentGroupId) {
-      await api.stopAgentTeam().catch(() => {});
+  // Уже написанная часть ответа приходит обычным путём, с пометкой «остановлено».
+  const handleStop = () => {
+    if (!activeGenerationChatId || !isTauri()) return;
+    const running = chats.find((c) => c.id === activeGenerationChatId);
+    const stop = running?.agentGroupId ? api.stopAgentTeam() : api.stopChat(activeGenerationChatId);
+    stop.catch((e) => setNotice(String(e)));
+  };
+
+  const addFiles = async (files: File[]) => {
+    setNotice("");
+    for (const f of files) {
+      if (f.size > maxMb * 1048576) {
+        setNotice(t("chat.fileTooBig", { name: f.name, mb: maxMb }));
+        continue;
+      }
+      try {
+        const file = await readFile(f);
+        setAttachments((prev) => [...prev, file]);
+      } catch (e) {
+        setNotice(`${f.name}: ${e}`);
+      }
     }
-    await api.stopChat(chat.id);
-    finalizeStreamMessage(chat.id, { cancelled: true });
-    setLoading(false);
-    setActiveGeneration(null);
   };
 
   const handleSend = async () => {
     if (loading || (!input.trim() && attachments.length === 0) || !chat) return;
     const userText = input.trim() || t("chat.mediaOnly");
     const sentAttachments = [...attachments];
+    const history = chatHistory(chat);
+    setNotice("");
     setInput("");
     setAttachments([]);
-    setLoading(true);
     setActiveGeneration(chat.id);
     addMessage(chat.id, {
       role: "user",
@@ -100,8 +113,6 @@ export function ChatView() {
         sizeBytes: a.sizeBytes,
       })),
     });
-    await syncOverrides();
-
     const useAgentTeam = Boolean(chat.agentGroupId && isTauri());
     if (streamOn && !useAgentTeam) {
       closeOrphanStreamMessages(chat.id);
@@ -109,20 +120,28 @@ export function ChatView() {
     }
 
     try {
+      await syncOverrides();
       if (useAgentTeam) {
-        const task = await api.runAgentTeam(chat.agentGroupId!, userText, chat.id);
+        const task = await api.runAgentTeam({
+          groupId: chat.agentGroupId!,
+          prompt: userText,
+          chatId: chat.id,
+          modelId: chat.modelId,
+          history,
+        });
+        const stopped = task.status === "cancelled";
         const finalText =
-          task.finalResponse?.trim() ||
-          task.rounds.at(-1)?.messages.at(-1)?.content ||
-          t("chat.agentNoResponse");
+          task.finalResponse.trim() || t(stopped ? "chat.stopped" : "chat.agentNoResponse");
         addMessage(chat.id, {
           role: "assistant",
           agentName: agentGroup?.name ?? t("chat.agentTeam"),
           content: finalText,
+          cancelled: stopped,
+          error: task.status === "failed" || stopped,
           meta: {
             team: true,
             rounds: task.rounds.length,
-            status: task.status,
+            status: t(`chat.taskStatus.${task.status}`),
             agents: task.rounds.reduce((n, r) => n + r.messages.length, 0),
           },
         });
@@ -140,203 +159,163 @@ export function ChatView() {
             sizeBytes: a.sizeBytes,
             dataBase64: a.dataBase64,
           })),
+          history,
         });
-        if (streamOn) {
-          finalizeStreamMessage(chat.id, {
-            content: sanitizeLlmOutput(resp.content),
-            completionTokens: resp.completionTokens ?? resp.tokensUsed,
-            promptTokens: resp.promptTokens,
-            latencyMs: resp.latencyMs,
-            meta: {
-              modelId: resp.modelId,
-              promptTokens: resp.promptTokens,
-              completionTokens: resp.completionTokens ?? resp.tokensUsed,
-              maxTokensLimit: resp.maxTokensLimit,
-              memoryRecalled: resp.memoryRecalled,
-              injection: resp.injectionApplied,
-            },
-          });
-        } else {
-          addMessage(chat.id, {
-            role: "assistant",
-            content: sanitizeLlmOutput(resp.content),
-            tokens: resp.completionTokens ?? resp.tokensUsed,
-            promptTokens: resp.promptTokens,
-            completionTokens: resp.completionTokens ?? resp.tokensUsed,
-            latencyMs: resp.latencyMs,
-            meta: {
-              modelId: resp.modelId,
-              promptTokens: resp.promptTokens,
-              completionTokens: resp.completionTokens ?? resp.tokensUsed,
-              maxTokensLimit: resp.maxTokensLimit,
-              memoryRecalled: resp.memoryRecalled,
-              injection: resp.injectionApplied,
-            },
-          });
-        }
+        const patch = {
+          content: resp.content,
+          promptTokens: resp.promptTokens,
+          completionTokens: resp.completionTokens,
+          latencyMs: resp.latencyMs,
+          cancelled: resp.cancelled,
+          meta: {
+            modelId: resp.modelId,
+            maxTokensLimit: resp.maxTokensLimit,
+            memoryRecalled: resp.memoryRecalled,
+            injection: resp.injectionApplied ? t("chat.yes") : undefined,
+          },
+        };
+        if (streamOn) finalizeStreamMessage(chat.id, patch);
+        else addMessage(chat.id, { role: "assistant", ...patch });
       }
     } catch (e) {
-      const err = String(e);
-      const stopped = err.includes("остановлена") || err.includes("cancelled");
-      if (streamOn || stopped) {
-        finalizeStreamMessage(chat.id, {
-          cancelled: stopped,
-          error: stopped ? undefined : `Error: ${e}`,
-        });
-      } else {
-        addMessage(chat.id, { role: "assistant", content: t("chat.errorGeneric", { err: String(e) }) });
-      }
+      const error = t("chat.errorGeneric", { err: String(e) });
+      if (streamOn && !useAgentTeam) finalizeStreamMessage(chat.id, { error });
+      else addMessage(chat.id, { role: "assistant", content: error, error: true });
     }
-    setLoading(false);
     setActiveGeneration(null);
   };
 
   if (!chat) {
     return (
       <EmptyState
-        icon="💬"
+        icon="chats"
         title={t("chat.emptyTitle")}
         description={t("chat.emptyDesc")}
         action={
           <button type="button" className="m3-filled-btn" onClick={() => addChat()}>
-            + {t("chat.newChat")}
+            {t("chat.newChat")}
           </button>
         }
       />
     );
   }
 
+  const skillCount = chat.skills?.length ?? 0;
+
   return (
     <div className="chat" onFocus={onFocus} tabIndex={-1}>
-      <div className="chat-toolbar">
-        <div className="chat-title-wrap">
-          <h2>{chat.title}</h2>
-          <div className="chat-badges">
-            {agentGroup ? (
-              <span className="badge badge-purple">🧩 {agentGroup.name}</span>
-            ) : (
-              <span className="badge badge-purple">🧠 {modelName}</span>
-            )}
-            {chat.permissions.stm && <span className="badge badge-blue">{t("chat.stm")}</span>}
-            {chat.permissions.ltm && <span className="badge badge-cyan">{t("chat.ltm")}</span>}
-            {chat.permissions.internet
-              ? <span className="badge badge-green">{t("chat.internet")}</span>
-              : <span className="badge badge-red">{t("chat.offline")}</span>}
+      <div className="chat-column">
+        <div className="chat-toolbar">
+          <div className="chat-title-wrap">
+            <h2>{chat.title}</h2>
+            <div className="chat-badges">
+              <span><Icon name={agentGroup ? "agents" : "models"} />{agentGroup?.name ?? modelName}</span>
+              <span className={chat.permissions.internet ? "on" : ""}>
+                <Icon name="network" />{t(chat.permissions.internet ? "chat.internet" : "chat.offline")}
+              </span>
+              {skillCount > 0 && <span><Icon name="skills" />{t("skills.count", { count: skillCount })}</span>}
+            </div>
           </div>
-        </div>
-        <div className="chat-toolbar-actions">
           <button
             type="button"
-            className={`m3-outlined-btn chat-settings-toggle${settingsOpen ? " active" : ""}`}
+            className={`m3-outlined-btn nowrap${settingsOpen ? " active" : ""}`}
             onClick={() => setSettingsOpen((v) => !v)}
             aria-expanded={settingsOpen}
           >
-            ⚙ {t("chat.settingsTitle")}
+            <Icon name="settings" />{t("chat.settingsTitle")}
           </button>
-          <button type="button" className="m3-outlined-btn" onClick={() => addChat()}>+ {t("chat.newChat")}</button>
         </div>
-      </div>
 
-      <div
-        ref={containerRef}
-        className="chat-messages scroll-y"
-        onScroll={onScroll}
-        onClick={onFocus}
-      >
-        {chat.messages.length === 0 && (
-          <div className="chat-welcome">
-            <span className="chat-welcome-icon" aria-hidden>👋</span>
-            <h3 className="chat-welcome-title">{t("chat.welcomeTitle")}</h3>
-            <ul className="chat-welcome-steps">
-              <li>{t("chat.welcomeStep1")}</li>
-              <li>{t("chat.welcomeStep2")}</li>
-              <li>{t("chat.welcomeStep3")}</li>
-            </ul>
-          </div>
-        )}
-        {chat.messages.map((m) => (
-          <MessageBubble key={m.id} message={m} />
-        ))}
-        {loading && !chat.messages.some((m) => m.streaming) && (
-          <div className="bubble-row assistant">
-            <div className="bubble-avatar">🤖</div>
-            <div className="bubble">
-              <div className="bubble-text" style={{ opacity: 0.85 }}>{t("chat.generating")}</div>
-              <div className="typing" style={{ border: "none", padding: "8px 0 0" }}><span /><span /><span /></div>
+        <div ref={containerRef} className="chat-messages" onScroll={onScroll} onClick={onFocus}>
+          {chat.messages.length === 0 && (
+            <div className="chat-welcome">
+              <h3 className="chat-welcome-title">{t("chat.welcomeTitle")}</h3>
+              <ul className="chat-welcome-steps">
+                <li><Icon name="settings" />{t("chat.welcomeStep1")}</li>
+                <li><Icon name="download" />{t("chat.welcomeStep2")}</li>
+                <li><Icon name="chats" />{t("chat.welcomeStep3")}</li>
+              </ul>
             </div>
-          </div>
-        )}
-      </div>
-
-      <div className={`chat-settings-drawer${settingsOpen ? "" : " collapsed"}`}>
-        <ChatSettingsPanel chatId={chat.id} />
-      </div>
-
-      {attachments.length > 0 && (
-        <div className="chat-att">
-          {attachments.map((a, i) => (
-            <span key={i} className="badge badge-blue">
-              {a.previewUrl ? <img src={a.previewUrl} alt="" className="att-thumb" /> : null}
-              {a.name}
-            </span>
+          )}
+          {chat.messages.map((m) => (
+            <MessageBubble key={m.id} message={m} />
           ))}
-        </div>
-      )}
-
-      <div className="chat-composer">
-        <input ref={fileRef} type="file" multiple hidden onChange={async (e) => {
-          const files = e.target.files;
-          if (!files) return;
-          const next: MediaAttachment[] = [];
-          for (const f of Array.from(files)) {
-            const buf = await f.arrayBuffer();
-            const bytes = new Uint8Array(buf);
-            let binary = "";
-            bytes.forEach((b) => { binary += String.fromCharCode(b); });
-            next.push({
-              name: f.name,
-              mimeType: f.type || "application/octet-stream",
-              sizeBytes: f.size,
-              dataBase64: btoa(binary),
-              previewUrl: f.type.startsWith("image/") ? URL.createObjectURL(f) : undefined,
-            });
-          }
-          setAttachments((prev) => [...prev, ...next]);
-          e.target.value = "";
-        }} accept="image/*,audio/*,video/*,.pdf" />
-        <div className="chat-composer-row">
-          <div className="composer-tools">
-            <button type="button" className="composer-media-btn" onClick={() => fileRef.current?.click()} title={t("chat.attach")}>📎</button>
-            <MediaCapture
-              cameraEnabled={chat.permissions.camera}
-              micEnabled={chat.permissions.microphone}
-              onAttach={(a) => setAttachments((p) => [...p, a])}
-            />
-          </div>
-          <textarea
-            className="m3-input composer-input"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder={t("chat.placeholder")}
-            rows={2}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
-          />
-          {loading ? (
-            <button type="button" className="m3-filled-btn composer-send stop-btn" onClick={handleStop}>
-              {t("chat.stop")}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="m3-filled-btn composer-send"
-              onClick={handleSend}
-              disabled={!input.trim() && attachments.length === 0}
-            >
-              {t("chat.send")}
-            </button>
+          {loadingHere && !chat.messages.some((m) => m.streaming && m.content) && (
+            <div className="bubble-row waiting" role="status">
+              {t(agentGroup ? "chat.teamWorking" : "chat.generating")}
+            </div>
           )}
         </div>
+
+        <div className="chat-composer">
+          <input ref={fileRef} type="file" multiple hidden onChange={(e) => {
+            void addFiles(Array.from(e.target.files ?? []));
+            e.target.value = "";
+          }} accept={`image/*,audio/*,text/*,${TEXT_EXTENSIONS}`} />
+          {notice && <p className="field-error" role="alert">{notice}</p>}
+          {attachments.length > 0 && (
+            <div className="chat-att">
+              {attachments.map((a, i) => (
+                <span key={i} className="m3-chip">
+                  {a.previewUrl ? <img src={a.previewUrl} alt="" className="att-thumb" /> : null}
+                  {a.name}
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={t("chat.removeAttachment", { name: a.name })}
+                    onClick={() => setAttachments((prev) => prev.filter((_, j) => j !== i))}
+                  >
+                    <Icon name="close" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="composer-box">
+            <textarea
+              className="composer-input"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder={t("chat.placeholder")}
+              aria-label={t("chat.placeholder")}
+              rows={2}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); handleSend(); } }}
+            />
+            <div className="composer-row">
+              <button type="button" className="icon-btn" onClick={() => fileRef.current?.click()} title={t("chat.attach")} aria-label={t("chat.attach")}>
+                <Icon name="clip" />
+              </button>
+              <MediaCapture
+                cameraEnabled={chat.permissions.camera}
+                micEnabled={chat.permissions.microphone}
+                onAttach={(a) => setAttachments((p) => [...p, a])}
+              />
+              {loadingHere ? (
+                <button type="button" className="m3-filled-btn composer-send stop-btn" onClick={handleStop}>
+                  <Icon name="stop" />{t("chat.stop")}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="m3-filled-btn composer-send"
+                  onClick={handleSend}
+                  disabled={loading || (!input.trim() && attachments.length === 0)}
+                >
+                  <Icon name="send" />{t("chat.send")}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       </div>
+
+      <aside className={`chat-settings-drawer${settingsOpen ? "" : " collapsed"}`}>
+        <div className="chat-settings-header">
+          {t("chat.settingsTitle")}
+          <button type="button" className="icon-btn" aria-label={t("chat.closeSettings")} onClick={() => setSettingsOpen(false)}><Icon name="close" /></button>
+        </div>
+        <ChatSettingsPanel chatId={chat.id} />
+      </aside>
     </div>
   );
 }

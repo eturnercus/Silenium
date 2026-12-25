@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { readDataUrl } from "../../utils/files";
+import { Icon, IconName } from "../ui/Icon";
 
 export interface MediaAttachment {
   name: string;
@@ -9,17 +11,7 @@ export interface MediaAttachment {
   previewUrl?: string;
 }
 
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result as string;
-      resolve(result.split(",")[1] ?? "");
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
-  });
-}
+const blobToBase64 = async (blob: Blob) => (await readDataUrl(blob)).split(",")[1] ?? "";
 
 export function MediaCapture({
   cameraEnabled,
@@ -42,22 +34,25 @@ export function MediaCapture({
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
-  const analyserRef = useRef<AnalyserNode | null>(null);
   const animRef = useRef<number>(0);
+  const audioCtxRef = useRef<AudioContext | null>(null);
 
   const stopStream = () => {
     cancelAnimationFrame(animRef.current);
     streamRef.current?.getTracks().forEach((tr) => tr.stop());
     streamRef.current = null;
-    analyserRef.current = null;
+    void audioCtxRef.current?.close();
+    audioCtxRef.current = null;
     setMicLevel(0);
   };
 
   useEffect(() => () => stopStream(), []);
 
+  // Элемент <video> появляется только после открытия окна, поэтому поток подключается здесь.
   useEffect(() => {
-    if (liveOpen) bindVideo(liveVideoRef.current);
-  }, [liveOpen]);
+    if (liveOpen) void bindVideo(liveVideoRef.current);
+    if (cameraOpen) void bindVideo(videoRef.current);
+  }, [liveOpen, cameraOpen]);
 
   const bindVideo = async (video: HTMLVideoElement | null) => {
     if (!video || !streamRef.current) return;
@@ -68,11 +63,11 @@ export function MediaCapture({
   const startMicMeter = (stream: MediaStream) => {
     try {
       const ctx = new AudioContext();
+      audioCtxRef.current = ctx;
       const src = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
       src.connect(analyser);
-      analyserRef.current = analyser;
       const data = new Uint8Array(analyser.frequencyBinCount);
       const tick = () => {
         analyser.getByteFrequencyData(data);
@@ -94,7 +89,6 @@ export function MediaCapture({
       const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       streamRef.current = stream;
       setCameraOpen(true);
-      await bindVideo(videoRef.current);
     } catch (e) {
       setError(t("chat.cameraError", { err: String(e) }));
     }
@@ -171,14 +165,13 @@ export function MediaCapture({
       const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
       streamRef.current = stream;
       chunksRef.current = [];
-      const recorder = new MediaRecorder(stream);
+      const recorder = new MediaRecorder(new MediaStream(stream.getAudioTracks()));
       recorder.ondataavailable = (e) => { if (e.data.size) chunksRef.current.push(e.data); };
       recorderRef.current = recorder;
       recorder.start(250);
       setLiveRecording(true);
       setLiveOpen(true);
       startMicMeter(stream);
-      await bindVideo(liveVideoRef.current);
     } catch (e) {
       setError(t("chat.liveError", { err: String(e) }));
     }
@@ -227,11 +220,9 @@ export function MediaCapture({
 
   return (
     <>
-      <TooltipBtn title={t("chat.live")} disabled={!cameraEnabled || !micEnabled} active={liveOpen} onClick={openLive}>📹</TooltipBtn>
-      <TooltipBtn title={t("chat.camera")} disabled={!cameraEnabled} active={cameraOpen} onClick={openCamera}>📷</TooltipBtn>
-      <TooltipBtn title={recording ? t("chat.stopMic") : t("chat.mic")} disabled={!micEnabled} active={recording} onClick={toggleMic}>
-        {recording ? "⏹" : "🎤"}
-      </TooltipBtn>
+      <TooltipBtn title={t("chat.live")} disabled={!cameraEnabled || !micEnabled} active={liveOpen} onClick={openLive} icon="video" />
+      <TooltipBtn title={t("chat.camera")} disabled={!cameraEnabled} active={cameraOpen} onClick={openCamera} icon="camera" />
+      <TooltipBtn title={recording ? t("chat.stopMic") : t("chat.mic")} disabled={!micEnabled} active={recording} onClick={toggleMic} icon={recording ? "stop" : "mic"} />
       {error && <span className="media-error">{error}</span>}
       {cameraOpen && (
         <div className="camera-overlay">
@@ -261,12 +252,12 @@ export function MediaCapture({
   );
 }
 
-function TooltipBtn({ children, title, disabled, active, onClick }: {
-  children: React.ReactNode; title: string; disabled?: boolean; active?: boolean; onClick: () => void;
+function TooltipBtn({ icon, title, disabled, active, onClick }: {
+  icon: IconName; title: string; disabled?: boolean; active?: boolean; onClick: () => void;
 }) {
   return (
-    <button type="button" className={`composer-media-btn ${active ? "active" : ""}`} title={title} disabled={disabled} onClick={onClick}>
-      {children}
+    <button type="button" className={`icon-btn ${active ? "active" : ""}`} title={title} aria-label={title} disabled={disabled} onClick={onClick}>
+      <Icon name={icon} />
     </button>
   );
 }

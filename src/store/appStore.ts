@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { AppSettings } from "../api/tauri";
-import { sanitizeLlmOutput } from "../utils/sanitizeLlm";
+import { api } from "../api/tauri";
+import i18n from "../i18n";
 
 export interface MessageAttachment {
   name: string;
@@ -18,9 +19,12 @@ export interface ChatMessage {
   completionTokens?: number;
   latencyMs?: number;
   streaming?: boolean;
-  streamTokens?: number;
   thinking?: string;
+  /** Необработанный текст потока, пока ответ не завершён. */
+  raw?: string;
   cancelled?: boolean;
+  /** Вместо ответа показано сообщение об ошибке. */
+  error?: boolean;
   agentName?: string;
   meta?: Record<string, string | number | boolean | undefined>;
 }
@@ -46,6 +50,7 @@ export interface Chat {
   systemPrompt: string;
   agentGroupId?: string;
   workspacePath?: string;
+  skills?: string[];
   ramLimitMb: number;
   maxTokens: number;
   temperature: number;
@@ -109,7 +114,7 @@ interface AppStore {
       meta?: Record<string, string | number | boolean | undefined>;
     }
   ) => void;
-  /** Close stuck streaming placeholders before a new send. */
+  /** Закрывает ответы, которые остались незавершёнными. */
   closeOrphanStreamMessages: (chatId: string) => void;
   pushMonitorEvent: (e: MonitorEvent) => void;
   appendAgentStreamDelta: (
@@ -118,7 +123,8 @@ interface AppStore {
     agentName: string,
     delta: string
   ) => void;
-  finalizeAgentStream: (taskId: string, agentId: string) => void;
+  /** Без агента закрывает все незавершённые события задачи. */
+  finalizeAgentStream: (taskId: string, agentId?: string) => void;
   clearMonitor: () => void;
   setActiveAgentTask: (task: ActiveAgentTask | null) => void;
   loadChats: () => void;
@@ -129,8 +135,8 @@ const CHATS_KEY = "silenium-chats";
 const ACTIVE_KEY = "silenium-active-chat";
 
 const defaultPerms = (): ChatPermissions => ({
-  internet: false, stm: true, ltm: true, camera: true,
-  microphone: true, screen: false, files: true, tools: true,
+  internet: false, stm: true, ltm: true, camera: false,
+  microphone: false, screen: false, files: true, tools: true,
 });
 
 function splitThinkingStream(combined: string): { thinking?: string; content: string } {
@@ -155,8 +161,35 @@ const persist = (chats: Chat[], activeChatId: string | null) => {
   try {
     localStorage.setItem(CHATS_KEY, JSON.stringify(chats));
     if (activeChatId) localStorage.setItem(ACTIVE_KEY, activeChatId);
-  } catch { /* quota */ }
+    else localStorage.removeItem(ACTIVE_KEY);
+    storageFull = false;
+  } catch (e) {
+    // Чаты живут в памяти окна, но следующий запуск их не увидит: об этом надо сказать.
+    if (!storageFull) console.error("Чаты не сохранены: закончилось место в хранилище", e);
+    storageFull = true;
+  }
 };
+
+let storageFull = false;
+
+let persistTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Во время ответа чаты сохраняются раз в секунду, а не на каждый кусочек текста. */
+const persistSoon = () => {
+  persistTimer ??= setTimeout(() => {
+    persistTimer = undefined;
+    const { chats, activeChatId } = useAppStore.getState();
+    persist(chats, activeChatId);
+  }, 1000);
+};
+
+/** Последние реплики чата для модели. Ошибки и пустые ответы в историю не входят. */
+export function chatHistory(chat: Chat): { role: string; content: string }[] {
+  return chat.messages
+    .filter((m) => m.content.trim() && !m.error && !m.streaming)
+    .slice(-40)
+    .map((m) => ({ role: m.role, content: m.content }));
+}
 
 export const useAppStore = create<AppStore>((set, get) => ({
   phase: "language",
@@ -176,20 +209,18 @@ export const useAppStore = create<AppStore>((set, get) => ({
   setSelectedGroupId: (id) => set({ selectedGroupId: id }),
   loadChats: () => {
     try {
+      window.addEventListener("beforeunload", () => get().persistChats());
       const raw = localStorage.getItem(CHATS_KEY);
       const active = localStorage.getItem(ACTIVE_KEY);
       if (raw) {
         const chats = (JSON.parse(raw) as Chat[]).map((c) => ({
           ...c,
           modelId: c.modelId === "default" ? "silenium-starter" : c.modelId,
-          maxTokens: c.maxTokens >= 4096 ? 512 : c.maxTokens,
           messages: c.messages.map((m, i) => ({
             ...m,
             id: m.id ?? `legacy-${c.id}-${i}`,
-            content:
-              m.role === "assistant" && m.content
-                ? sanitizeLlmOutput(m.content)
-                : m.content,
+            streaming: false,
+            raw: undefined,
           })),
         }));
         const activeChatId =
@@ -208,15 +239,15 @@ export const useAppStore = create<AppStore>((set, get) => ({
     const n = get().chats.length + 1;
     const chat: Chat = {
       id,
-      title: `Chat ${n}`,
+      title: `${i18n.t("chat.defaultTitle")} ${n}`,
       modelId: "silenium-starter",
       messages: [],
       permissions: defaultPerms(),
       memoryAccess: "CHAT_ONLY",
       systemPrompt: "",
-      ramLimitMb: 4096,
+      ramLimitMb: 8192,
       maxTokens: 512,
-      temperature: 0.7,
+      temperature: (get().settings?.inference?.temperature as number) ?? 0.7,
     };
     set((s) => {
       const chats = [...s.chats, chat];
@@ -235,14 +266,16 @@ export const useAppStore = create<AppStore>((set, get) => ({
       persist(chats, s.activeChatId);
       return { chats };
     }),
-  deleteChat: (chatId) =>
+  deleteChat: (chatId) => {
+    api.forgetChat(chatId).catch((e) => console.error("Память чата не удалена:", e));
     set((s) => {
       const chats = s.chats.filter((c) => c.id !== chatId);
       const activeChatId =
         s.activeChatId === chatId ? chats[0]?.id ?? null : s.activeChatId;
       persist(chats, activeChatId);
       return { chats, activeChatId };
-    }),
+    });
+  },
   exportChat: (chatId) => {
     const chat = get().chats.find((c) => c.id === chatId);
     if (!chat) return "";
@@ -254,10 +287,6 @@ export const useAppStore = create<AppStore>((set, get) => ({
       const full: ChatMessage = {
         ...msg,
         id: msg.id ?? `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        content:
-          msg.role === "assistant" && msg.content
-            ? sanitizeLlmOutput(msg.content)
-            : msg.content,
       };
       const chats = s.chats.map((c) =>
         c.id === chatId ? { ...c, messages: [...c.messages, full] } : c
@@ -272,11 +301,12 @@ export const useAppStore = create<AppStore>((set, get) => ({
         const messages = [...c.messages];
         for (let i = messages.length - 1; i >= 0; i--) {
           if (messages[i].role === "assistant" && messages[i].streaming) {
-            const combined = messages[i].content + delta;
+            const combined = (messages[i].raw ?? "") + delta;
             const split = splitThinkingStream(combined);
             messages[i] = {
               ...messages[i],
-              content: sanitizeLlmOutput(split.content),
+              raw: combined,
+              content: split.content,
               thinking: split.thinking ?? messages[i].thinking,
             };
             break;
@@ -284,7 +314,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         }
         return { ...c, messages };
       });
-      persist(chats, s.activeChatId);
+      persistSoon();
       return { chats };
     }),
   closeOrphanStreamMessages: (chatId) =>
@@ -316,15 +346,16 @@ export const useAppStore = create<AppStore>((set, get) => ({
         let updated = false;
         const applyPatch = (idx: number) => {
           const prev = messages[idx];
-          const hasBody = Boolean(prev.content?.trim() || prev.thinking?.trim());
-          const rawContent =
-            patch.content ?? (hasBody ? prev.content : (patch.error ?? prev.content));
+          // При ошибке уже показанный текст остаётся, а причина дописывается ниже.
+          const split = splitThinkingStream(patch.content?.trim() ? patch.content : prev.content);
+          const text = split.content;
           messages[idx] = {
             ...prev,
             streaming: false,
-            streamTokens: undefined,
-            content: sanitizeLlmOutput(rawContent),
-            thinking: prev.thinking,
+            raw: undefined,
+            content: [text, patch.error].filter(Boolean).join("\n\n"),
+            error: Boolean(patch.error),
+            thinking: split.thinking ?? prev.thinking,
             tokens: patch.completionTokens ?? patch.tokens ?? prev.tokens,
             promptTokens: patch.promptTokens ?? prev.promptTokens,
             completionTokens: patch.completionTokens ?? patch.tokens ?? prev.completionTokens,
@@ -368,20 +399,21 @@ export const useAppStore = create<AppStore>((set, get) => ({
         const events = [...s.monitorEvents];
         events[idx] = {
           ...events[idx],
-          message: sanitizeLlmOutput(events[idx].message + delta),
+          message: events[idx].message + delta,
         };
         return { monitorEvents: events };
       }
       return {
         monitorEvents: [
           {
-            id: `stream-${taskId}-${agentId}`,
+            id: `stream-${taskId}-${agentId}-${Date.now()}`,
             timestamp: new Date().toISOString(),
             type: "agent",
             agentName,
             agentId,
             taskId,
             message: delta,
+            round: s.monitorEvents.find((e) => e.taskId === taskId)?.round,
             status: "running" as const,
             streaming: true,
           },
@@ -391,11 +423,14 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }),
   finalizeAgentStream: (taskId, agentId) =>
     set((s) => ({
-      monitorEvents: s.monitorEvents.map((e) =>
-        e.taskId === taskId && e.agentId === agentId && e.streaming
-          ? { ...e, streaming: false, status: "ok" as const }
-          : e
-      ),
+      // Полный ответ приходит отдельным событием, поэтому черновик агента убирается.
+      monitorEvents: s.monitorEvents
+        .filter((e) => !(agentId && e.taskId === taskId && e.agentId === agentId && e.streaming))
+        .map((e) =>
+          e.taskId === taskId && (!agentId || e.agentId === agentId) && e.status === "running"
+            ? { ...e, streaming: false, status: "ok" as const }
+            : e
+        ),
     })),
   clearMonitor: () => set({ monitorEvents: [] }),
   setActiveAgentTask: (task) => set({ activeAgentTask: task }),
