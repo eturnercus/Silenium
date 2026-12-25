@@ -24,7 +24,8 @@ try {
 
     Expand-Archive $Zip (Join-Path $Work "files")
     $Cli = Get-ChildItem (Join-Path $Work "files") -Recurse -Filter "llama-c*.exe" |
-        Where-Object { $_.Name -in "llama-completion.exe", "llama-cli.exe" } | Select-Object -First 1
+        Where-Object { $_.Name -in "llama-completion.exe", "llama-cli.exe" } |
+        Sort-Object Name -Descending | Select-Object -First 1  # llama-completion, если есть
     if (-not $Cli) { throw "llama-cli.exe not found inside the archive." }
     # Программе нужны соседние DLL; остальные утилиты в установщик не берём.
     New-Item -ItemType Directory -Force -Path $Dest | Out-Null
