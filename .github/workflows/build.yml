@@ -8,7 +8,21 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Начиная с более новых версий Cargo хранит результаты в других папках,
+# и llama-cpp-sys-4 0.3.1 не находит, куда положить библиотеки.
+env:
+  RUST: "1.99.1"
+
 jobs:
+  test-windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST }}
+      - run: powershell -ExecutionPolicy Bypass -File scripts/test-windows.ps1 --no-default-features
+
   build-linux:
     runs-on: ubuntu-22.04
     steps:
@@ -19,7 +33,7 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: stable
+          toolchain: ${{ env.RUST }}
       - name: Install Linux deps
         run: |
           sudo apt-get update
@@ -46,7 +60,8 @@ jobs:
           if-no-files-found: warn
 
   build-windows:
-    runs-on: windows-latest
+    # В windows-latest Clang старее, чем требует новый MSVC.
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -55,10 +70,9 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: stable
+          toolchain: ${{ env.RUST }}
       - run: npm ci
       - run: npm run lint
-      - run: powershell -ExecutionPolicy Bypass -File scripts/test-windows.ps1 --no-default-features
       - run: npm run tauri build -- --bundles msi
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
@@ -72,7 +86,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-linux, build-windows]
+    needs: [test-windows, build-linux, build-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write

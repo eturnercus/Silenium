@@ -119,6 +119,8 @@ cd src-tauri && cargo test --lib --no-default-features
 
 В Windows тесты Rust запускайте так: `powershell -ExecutionPolicy Bypass -File scripts\test-windows.ps1 --no-default-features`.
 
+Встроенный движок (`llama-cpp-sys-4` 0.3.1) не собирается с Rust 1.101: возьмите 1.99.1 (`rustup override set 1.99.1`).
+
 Без LLVM или MSVC приложение собирается с ключом `-- --no-default-features`: модели тогда запускает `llama-cli`.
 
 Переменная `SILENIUM_DATA_DIR` меняет папку с данными, например для проверок.
