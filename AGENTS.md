@@ -29,7 +29,7 @@ npm run lint             # type check
 npm test                 # ru/en texts
 npm run build
 (cd src-tauri && cargo test --lib --no-default-features)   # needs dist/; on Windows use scripts/test-windows.ps1
-npm run tauri:build    # production binary + .deb/.AppImage
+npm run tauri:build    # production binary + installer
 npm run tauri:dev      # development with hot reload
 ```
 

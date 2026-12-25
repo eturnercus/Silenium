@@ -697,7 +697,9 @@ mod tests {
                 .unwrap();
         }
         assert!(engine.verify_model(InferenceEngine::STARTER_MODEL_ID).unwrap());
-        crate::llama_runtime::ensure_llama_cli(false, &settings).await.unwrap();
+        if !cfg!(feature = "embedded-llama") {
+            crate::llama_runtime::ensure_llama_cli(false, &settings).await.unwrap();
+        }
 
         let memory = MemoryStore::in_memory();
         let ask = |text: &str, chat: &str| ChatRequest {

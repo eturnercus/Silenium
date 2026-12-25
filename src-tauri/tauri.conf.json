@@ -40,8 +40,7 @@
     "longDescription": "Silenium © 2026 eturnercus. Изолированный локальный AI-рантайм: Agent Studio, двухуровневая память, агент-браузер с ИИ-мышью, изоляция сети, GGUF/Hugging Face, RU/EN. См. COPYRIGHT.md и LICENSE.",
     "category": "DeveloperTool",
     "resources": {
-      "bin/llama/": "llama/",
-      "llama-libs/": "./"
+      "bin/llama/": "llama/"
     },
     "linux": {
       "deb": {
