@@ -19,6 +19,8 @@ process.on("unhandledRejection", (e) => fail(e?.stack ?? e));
 
 const apk = execFileSync("find", ["src-tauri/gen/android/app/build/outputs/apk", "-name", "*debug*.apk"]).toString().split("\n")[0];
 adb("install", "-r", apk);
+// Зависший рабочий стол эмулятора не должен закрывать снимки, а клавиатура нужна экранная.
+sh("settings put global hide_error_dialogs 1; settings put secure show_ime_with_hard_keyboard 1");
 
 let ws, id = 0;
 const waiting = new Map();
@@ -67,6 +69,24 @@ await js(`const w = (ms) => new Promise((r) => setTimeout(r, ms));
 if (!(await js(`return !!document.querySelector(".m3-app")`))) fail("мастер первого запуска не завершился");
 shot("2-app");
 
+// Клавиатура должна сжимать страницу, а не закрывать поле ввода.
+const full = await js("return innerHeight");
+const [w, h] = sh("wm size").match(/(\d+)x(\d+)/).slice(1).map(Number);
+const free = h / (await js("return devicePixelRatio")) - full;
+console.log("отступы под системные полосы:", Math.round(free));
+if (free < 30) fail("страница заходит под системные полосы");
+const y = await js(`const r = document.querySelector(".composer-input").getBoundingClientRect(); return (r.top + r.height / 2) * devicePixelRatio`);
+const top = Number(sh("dumpsys window | grep -m1 -o 'statusBars frame=\\[0,0\\]\\[[0-9]*,[0-9]*' || true").match(/(\d+)$/)?.[1] ?? 128);
+adb("shell", "input", "tap", String(w / 2), String(Math.round(top + y)));
+let small = full;
+for (let i = 0; i < 20 && small > full - 100; i++) { await sleep(1000); small = await js("return innerHeight"); }
+shot("3-keyboard");
+console.log("высота страницы без клавиатуры и с ней:", full, small);
+if (small > full - 100) fail("клавиатура не сжала страницу");
+if (await js(`return document.querySelector(".composer-send").getBoundingClientRect().bottom > innerHeight`)) fail("клавиатура закрыла поле ввода");
+adb("shell", "input", "keyevent", "111");
+await sleep(1000);
+
 console.log("загрузка:", (await call("download_starter_model")).message);
 // Вопрос задаётся как пользователем: через поле ввода.
 await js(`const f = document.querySelector(".composer-input");
@@ -79,7 +99,7 @@ for (let i = 0; i < 300 && !/Paris|Париж/.test(answer); i++) {
   answer = await js(`return [...document.querySelectorAll(".bubble-row:not(.user) .bubble-text")].at(-1)?.innerText ?? ""`);
 }
 console.log("ответ:", answer);
-shot("3-answer");
+shot("4-answer");
 if (!/Paris|Париж/.test(answer)) fail("модель не ответила");
 const servers = sh("ps -A -o NAME,ARGS | grep libllama-server | grep -v grep || true");
 if (!servers) fail("ответил не llama-server");
@@ -91,6 +111,16 @@ if (sh("ps -A -o ARGS | grep libllama-server | grep -v grep || true")) fail("lla
 await connect();
 await sleep(4000);
 if (!(await js(`return document.body.innerText.includes("capital of France")`))) fail("чат не сохранился");
-shot("4-restart");
+shot("5-restart");
+
+// Тот самый APK для телефонов: эмулятор исполняет ARM через перевод команд, поэтому проверяется только запуск.
+const release = fs.readdirSync(".").find((f) => /^Silenium_.*arm64.*\.apk$/.test(f));
+if (!release) fail("нет APK для телефонов");
+adb("uninstall", PKG);
+adb("install", release);
+adb("shell", "am", "start", "-W", "-n", `${PKG}/.MainActivity`);
+await sleep(25000);
+shot("6-phone-apk");
+if (!sh(`pidof ${PKG} || true`)) fail("APK для телефонов закрылся после запуска");
 console.log("Готово");
 process.exit(0);

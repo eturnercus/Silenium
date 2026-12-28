@@ -19,6 +19,38 @@ gradle="$app/build.gradle.kts"
 grep -q useLegacyPackaging "$gradle" ||
   sed -i '0,/^android {/s//android {\n    packaging { jniLibs { useLegacyPackaging = true } }/' "$gradle"
 grep -q useLegacyPackaging "$gradle"
+# Окно занимает весь экран, поэтому место под системные полосы и клавиатуру отводится здесь:
+# старые WebView не сообщают странице об этих отступах.
+activity="$(find "$app/src/main/java" -name MainActivity.kt)"
+cat > "$activity" <<'KOTLIN'
+package com.silenium.mobile
+
+import android.graphics.Color
+import android.os.Bundle
+import android.view.View
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+
+class MainActivity : TauriActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    val bars = SystemBarStyle.dark(Color.TRANSPARENT)
+    enableEdgeToEdge(bars, bars)
+    super.onCreate(savedInstanceState)
+    val content = findViewById<View>(android.R.id.content)
+    content.setBackgroundColor(Color.BLACK)
+    ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+      val types = WindowInsetsCompat.Type.systemBars() or
+        WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
+      val i = insets.getInsets(types)
+      view.setPadding(i.left, i.top, i.right, i.bottom)
+      WindowInsetsCompat.CONSUMED
+    }
+  }
+}
+KOTLIN
+
 # Для телефона нужна только библиотека; список с rlib несовместим с LTO.
 sed -i 's/^crate-type = .*/crate-type = ["cdylib"]/' "$root/src-tauri/Cargo.toml"
 du -sh "$dest"
