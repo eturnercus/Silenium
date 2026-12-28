@@ -344,3 +344,6 @@ export interface DesktopAgentSnapshot {
   browser: AgentBrowserState;
   webview: AgentWebViewState;
 }
+
+/** На телефоне программа видит только свою папку, поэтому выбора файлов и папок с диска там нет. */
+export const isAndroid = () => /Android/.test(navigator.userAgent);

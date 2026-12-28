@@ -44,6 +44,12 @@
 .ui-empty-action { margin-top: 0.6rem; }
 
 /* Список чатов */
+.chat-list-pane { display: contents; }
+.chat-list-toggle { display: none; }
+@media (hover: none) {
+  .chat-list-actions { display: flex; }
+  .chat-list-item .title { padding-right: 4.2rem; }
+}
 .chat-sidebar { width: 19rem; flex-shrink: 0; background: var(--bg); border-left: 1px solid var(--line); display: flex; flex-direction: column; overflow: hidden; }
 .m3-panel-header { padding: 1rem 0.7rem 0.6rem 1.1rem; display: flex; align-items: center; justify-content: space-between; }
 .m3-panel-header h2 { font-size: 1.07rem; }
@@ -290,8 +296,27 @@
 .help-moe-source { margin-top: 1.4rem; color: var(--text-3); }
 
 @media (max-width: 760px) {
-  .chat-sidebar { width: 13rem; }
-  .settings-nav { width: 12rem; }
+  /* Телефон: разделы внизу, список чатов поверх, всё в одну колонку */
+  .m3-app { flex-direction: column-reverse; height: 100dvh; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  .m3-rail { width: 100%; flex-direction: row; overflow: auto hidden; padding: 0.3rem 0.4rem; border-top: 1px solid var(--line); }
+  .m3-rail .safelight { width: 2.4rem; height: 2.4rem; margin: 0 0.3rem 0 0; font-size: 1rem; }
+  .m3-rail-btn { width: 4.9rem; min-height: 3.4rem; }
+  .m3-main { border-left: none; min-height: 0; }
+  .m3-topbar { padding: 0.6rem 1rem; gap: 0.6rem; }
+  .m3-topbar-sub { display: none; }
+  .page { padding: 1rem 1rem 2rem; }
+  .chat-list-toggle { display: inline-grid; }
+  .chat-list-pane { display: none; }
+  .chat-list-pane.open { display: flex; position: fixed; inset: 0; z-index: 30; background: rgba(10, 6, 12, 0.6); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  .chat-sidebar { width: min(19rem, 84vw); }
+  .chat-toolbar, .chat-messages { padding-inline: 1rem; }
+  .chat-composer { padding: 0 0.7rem 0.7rem; }
+  .chat-welcome { padding-top: 5vh; }
+  .chat-settings-drawer { width: 100%; }
+  .settings-toolbar, .agent-studio-toolbar, .page-head .row { flex-wrap: wrap; }
+  .settings-body { flex-direction: column; }
+  .settings-nav { width: 100%; flex-direction: row; overflow-x: auto; padding: 0.5rem 0.8rem; }
+  .settings-nav-item { white-space: nowrap; }
   .mode-picker { grid-template-columns: repeat(2, 1fr); }
   .help-section, .grid-2 { grid-template-columns: 1fr; }
 }

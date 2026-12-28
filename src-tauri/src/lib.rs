@@ -475,6 +475,13 @@ fn init_logging(level: &str) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Общей временной папки у приложений Android нет.
+    #[cfg(target_os = "android")]
+    {
+        let tmp = app_paths::app_data_dir().join("tmp");
+        let _ = std::fs::create_dir_all(&tmp);
+        std::env::set_var("TMPDIR", tmp);
+    }
     let settings = load_settings();
     init_logging(&settings.advanced.log_level);
     settings_engine::prune_audit_log(settings.security.audit_log_retention_days);

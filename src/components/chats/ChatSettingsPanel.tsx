@@ -7,7 +7,7 @@ import { ModelSelect } from "../models/ModelSelect";
 import { MEMORY_ACCESS_LEVELS } from "../../constants/agents";
 import { isTauri } from "../../api/browserFallback";
 import { STARTER_ID, STARTER_REPO, useModels } from "../../hooks/useModels";
-import { api } from "../../api/tauri";
+import { api, isAndroid } from "../../api/tauri";
 import { Icon } from "../ui/Icon";
 import { SkillPicker } from "../skills/SkillPicker";
 
@@ -231,6 +231,7 @@ export function ChatSettingsPanel({ chatId }: { chatId: string }) {
             <button
               type="button"
               className="m3-tonal-btn"
+              disabled={isAndroid()}
               onClick={async () => {
                 const selected = await open({ directory: true, multiple: false });
                 if (typeof selected === "string") {

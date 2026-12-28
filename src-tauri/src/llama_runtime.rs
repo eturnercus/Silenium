@@ -24,7 +24,10 @@ pub fn llama_cli_dir() -> PathBuf {
 /// В новых сборках llama.cpp разовый вывод делает `llama-completion`,
 /// а `llama-cli` стал интерактивным чатом. В старых есть только `llama-cli`.
 fn cli_binary_names() -> [&'static str; 2] {
-    if cfg!(windows) {
+    if cfg!(target_os = "android") {
+        // Android распаковывает только файлы вида lib*.so.
+        ["libllama-completion.so", "libllama-cli.so"]
+    } else if cfg!(windows) {
         ["llama-completion.exe", "llama-cli.exe"]
     } else {
         ["llama-completion", "llama-cli"]
@@ -32,6 +35,14 @@ fn cli_binary_names() -> [&'static str; 2] {
 }
 
 fn cli_dirs() -> Vec<PathBuf> {
+    #[cfg(target_os = "android")]
+    return crate::app_paths::android_native_dir().into_iter().collect();
+    #[cfg(not(target_os = "android"))]
+    desktop_cli_dirs()
+}
+
+#[cfg(not(target_os = "android"))]
+fn desktop_cli_dirs() -> Vec<PathBuf> {
     let mut out = vec![llama_cli_dir()];
     if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
         out.push(dir.join("llama"));
@@ -52,7 +63,13 @@ pub fn resolve_cli_binary() -> Option<PathBuf> {
 
 /// Сервер из того же набора. Из папки с одной только разовой программой он не найдётся.
 pub fn resolve_server_binary() -> Option<PathBuf> {
-    let name = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
+    let name = if cfg!(target_os = "android") {
+        "libllama-server.so"
+    } else if cfg!(windows) {
+        "llama-server.exe"
+    } else {
+        "llama-server"
+    };
     cli_dirs().into_iter().map(|d| d.join(name)).find(|p| p.is_file())
 }
 
@@ -125,6 +142,9 @@ pub async fn ensure_llama_cli(
 ) -> Result<(), String> {
     if !force && resolve_cli_binary().is_some() {
         return Ok(());
+    }
+    if cfg!(target_os = "android") {
+        return Err("На Android llama.cpp обновляется вместе с программой".into());
     }
     let prefer_gpu = settings.system.compute_device == "gpu";
     let client = crate::network::download_client(settings)?;

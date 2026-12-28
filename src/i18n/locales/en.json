@@ -45,7 +45,7 @@
     "finish": "Get started",
     "welcome": {
       "title": "Welcome to Silenium",
-      "desc": "The app runs language models right on your computer. Your chats, memory and files stay with you.",
+      "desc": "The app runs language models right on your device. Your chats, memory and files stay with you.",
       "feat1": "Works offline once a model is downloaded",
       "feat2": "Interface in English and Russian",
       "feat3": "Everything can be changed later"
@@ -100,6 +100,7 @@
     }
   },
   "chat": {
+    "openList": "Chat list",
     "newChat": "New chat",
     "placeholder": "Type a message...",
     "send": "Send",
@@ -178,7 +179,7 @@
     "welcomeTitle": "How to begin",
     "welcomeStep1": "Pick a model or an agent team in chat properties.",
     "welcomeStep2": "No models yet? Download Silenium Starter in Models.",
-    "welcomeStep3": "Write a message. The reply is computed on your computer.",
+    "welcomeStep3": "Write a message. The reply is computed on your device.",
     "errorGeneric": "No reply: {{err}}",
     "mediaOnly": "[media attachment]",
     "enableCamera": "Enable camera in chat permissions",

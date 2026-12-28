@@ -1,0 +1,109 @@
+name: Android
+
+on:
+  workflow_call:
+  push:
+    branches: ["feat/android"]
+
+env:
+  # Одна и та же версия llama.cpp в APK и в проверке на эмуляторе.
+  LLAMA_TAG: b13747
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/android-setup
+        with:
+          target: aarch64-linux-android
+      - name: llama.cpp for ARM phones
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="llama-$LLAMA_TAG-bin-android-arm64.tar.gz"
+          want=$(gh api "repos/ggml-org/llama.cpp/releases/tags/$LLAMA_TAG" --jq ".assets[] | select(.name==\"$name\") | .digest")
+          gh release download "$LLAMA_TAG" -R ggml-org/llama.cpp -p "$name" -D "$RUNNER_TEMP"
+          echo "${want#sha256:}  $RUNNER_TEMP/$name" | sha256sum -c
+          mkdir "$RUNNER_TEMP/llama" && tar xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP/llama" --strip-components=1
+      - run: bash scripts/prepare-android.sh "$RUNNER_TEMP/llama" arm64-v8a
+      - run: npx tauri android build --apk --target aarch64 --ci
+      - name: Sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          in=$(find src-tauri/gen/android/app/build/outputs/apk -name "*release*.apk" | head -1)
+          key="$RUNNER_TEMP/key.jks"; suffix=""
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$key"
+          else
+            # Разовый ключ: такой APK годится для пробы, но обновить его следующим нельзя.
+            KEYSTORE_PASSWORD=$(openssl rand -hex 16); suffix="_test"
+            keytool -genkeypair -keystore "$key" -storepass "$KEYSTORE_PASSWORD" -alias silenium -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Silenium test"
+          fi
+          export KEYSTORE_PASSWORD
+          out="Silenium_$(node -p "require('./package.json').version")_arm64$suffix.apk"
+          "$tools/zipalign" -P 16 -f 4 "$in" aligned.apk
+          "$tools/apksigner" sign --ks "$key" --ks-pass env:KEYSTORE_PASSWORD --out "$out" aligned.apk
+          rm "$key"
+          "$tools/apksigner" verify --print-certs "$out"
+          "$tools/aapt2" dump badging "$out" | grep -E "^package|dkVersion|native-code"
+          unzip -l "$out" | grep "lib/"
+          unzip -l "$out" | grep -q lib/arm64-v8a/libllama-server.so
+          ls -lh "$out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: silenium-android-arm64
+          path: Silenium_*.apk
+          if-no-files-found: error
+
+  # Эмулятор на серверах GitHub умеет только x86_64, поэтому llama.cpp для него собирается из того же выпуска.
+  emulator:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/android-setup
+        with:
+          target: x86_64-linux-android
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: llama-x86
+          key: llama-android-x86_64-${{ env.LLAMA_TAG }}-1
+      - name: llama.cpp for the emulator
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git clone -q --depth 1 -b "$LLAMA_TAG" https://github.com/ggml-org/llama.cpp "$RUNNER_TEMP/src"
+          cmake -S "$RUNNER_TEMP/src" -B "$RUNNER_TEMP/build" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-28 \
+            -DBUILD_SHARED_LIBS=ON -DGGML_NATIVE=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DGGML_OPENMP=OFF \
+            -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
+          cmake --build "$RUNNER_TEMP/build" -j "$(nproc)"
+          mkdir llama-x86
+          find "$RUNNER_TEMP/build/bin" -maxdepth 1 \( -name "*.so" -o -name llama-server -o -name llama-completion \) -exec cp {} llama-x86/ \;
+          ls llama-x86
+      - run: bash scripts/prepare-android.sh "$PWD/llama-x86" x86_64
+      - run: npx tauri android build --apk --debug --target x86_64 --ci
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: App answers on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          ram-size: 4096M
+          disk-size: 8G
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: node scripts/android-smoke.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-emulator-screens
+          path: android-screens

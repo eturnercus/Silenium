@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, ModelInfo } from "../../api/tauri";
+import { api, isAndroid, ModelInfo } from "../../api/tauri";
 import { STARTER_ID, STARTER_REPO, useModels } from "../../hooks/useModels";
 import { Icon } from "../ui/Icon";
 import { isTauri } from "../../api/browserFallback";
@@ -103,7 +103,7 @@ export function LocalModelsPanel() {
         <div className="models-dir-path mono">{modelsDir}</div>
         <p className="form-hint">{t("models.localHint")}</p>
         <div className="models-actions">
-          <button type="button" className="m3-filled-btn" onClick={browseFile}>{t("models.browse")}</button>
+          {!isAndroid() && <button type="button" className="m3-filled-btn" onClick={browseFile}>{t("models.browse")}</button>}
           <button type="button" className="m3-outlined-btn" onClick={scanFolder} disabled={loading}>{t("models.scan")}</button>
           <button type="button" className="m3-tonal-btn" onClick={copyPath}>{t("models.copyPath")}</button>
         </div>

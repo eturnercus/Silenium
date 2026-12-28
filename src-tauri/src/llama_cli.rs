@@ -30,6 +30,10 @@ impl Drop for Running {
 /// останавливалась: ответ за 9 секунд растягивался больше чем на 22.
 pub fn tune(cmd: &mut Command) {
     cmd.env("OMP_WAIT_POLICY", "PASSIVE").env("KMP_BLOCKTIME", "0");
+    #[cfg(target_os = "android")]
+    if let Some(dir) = crate::app_paths::android_native_dir() {
+        cmd.env("LD_LIBRARY_PATH", dir);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "com.silenium.mobile",
+  "app": {
+    "windows": [{ "title": "Silenium" }]
+  },
+  "bundle": {
+    "resources": [],
+    "android": { "minSdkVersion": 28 }
+  }
+}
