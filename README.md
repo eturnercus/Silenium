@@ -3,7 +3,7 @@
 **Создатель и правообладатель: [eturnercus](https://github.com/eturnercus)**  
 **Copyright © 2026 eturnercus. All Rights Reserved.**
 
-**Silenium** — кроссплатформенное настольное приложение (Windows / Linux) для **локального** запуска нейросетей, команд агентов и автоматизации с полным контролем над данными, сетью и устройствами.
+**Silenium** — кроссплатформенное приложение (Windows / Linux / Android) для **локального** запуска нейросетей, команд агентов и автоматизации с полным контролем над данными, сетью и устройствами.
 
 > Название от *silo* (изолированное хранилище) + суффикс *-enium*: ИИ работает **у вас**, в «силосе», а не в облаке.  
 > Не путать с **[Selenium](https://www.selenium.dev/)** — это другой продукт (фреймворк для автотестов браузера, другое написание).
@@ -124,7 +124,7 @@ cd src-tauri && cargo test --lib   # тесты Rust
 
 Переменная `SILENIUM_DATA_DIR` меняет папку с данными, например для проверок.
 
-CI: `.github/workflows/build.yml` — артефакты Linux/Windows; релизы по тегу `v*`.
+CI: `.github/workflows/build.yml` — артефакты Linux/Windows/Android; релизы по тегу `v*`. APK собирает `.github/workflows/android.yml` и проверяет его на эмуляторе (`scripts/android-smoke.mjs`).
 
 ---
 

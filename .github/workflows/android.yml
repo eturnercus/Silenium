@@ -2,8 +2,7 @@ name: Android
 
 on:
   workflow_call:
-  push:
-    branches: ["feat/android"]
+  workflow_dispatch:
 
 env:
   # Одна и та же версия llama.cpp в APK и в проверке на эмуляторе.
@@ -28,25 +27,16 @@ jobs:
           mkdir "$RUNNER_TEMP/llama" && tar xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP/llama" --strip-components=1
       - run: bash scripts/prepare-android.sh "$RUNNER_TEMP/llama" arm64-v8a
       - run: npx tauri android build --apk --target aarch64 --ci
-      - name: Sign
-        env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      # Ключ отладочный и создаётся заново при каждой сборке, поэтому APK другой сборки ставится только после удаления прежнего.
+      - name: Sign with a debug key
         run: |
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           in=$(find src-tauri/gen/android/app/build/outputs/apk -name "*release*.apk" | head -1)
-          key="$RUNNER_TEMP/key.jks"; suffix=""
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$key"
-          else
-            # Разовый ключ: такой APK годится для пробы, но обновить его следующим нельзя.
-            KEYSTORE_PASSWORD=$(openssl rand -hex 16); suffix="_test"
-            keytool -genkeypair -keystore "$key" -storepass "$KEYSTORE_PASSWORD" -alias silenium -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Silenium test"
-          fi
-          export KEYSTORE_PASSWORD
-          out="Silenium_$(node -p "require('./package.json').version")_arm64$suffix.apk"
+          key="$RUNNER_TEMP/debug.jks"
+          keytool -genkeypair -keystore "$key" -storepass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          out="Silenium_$(node -p "require('./package.json').version")_arm64_debug.apk"
           "$tools/zipalign" -P 16 -f 4 "$in" aligned.apk
-          "$tools/apksigner" sign --ks "$key" --ks-pass env:KEYSTORE_PASSWORD --out "$out" aligned.apk
+          "$tools/apksigner" sign --ks "$key" --ks-pass pass:android --out "$out" aligned.apk
           rm "$key"
           "$tools/apksigner" verify --print-certs "$out"
           "$tools/aapt2" dump badging "$out" | grep -E "^package|dkVersion|native-code"
