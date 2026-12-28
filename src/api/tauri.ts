@@ -19,6 +19,7 @@ export interface AppSettings {
   ui: Record<string, unknown>;
   advanced: Record<string, unknown>;
   innovation: Record<string, unknown>;
+  skills: Record<string, unknown>;
   security: Record<string, unknown>;
   globalMessageInjection: Record<string, unknown>;
   agentGroups: AgentGroup[];
@@ -77,6 +78,7 @@ export interface Skill {
   instructions: string;
   files: string[];
   truncated: boolean;
+  byModel?: boolean;
 }
 
 export interface MoeInfo {
@@ -132,6 +134,11 @@ export interface ChatResponse {
   modelId: string;
   maxTokensLimit: number;
   cancelled: boolean;
+  /** Скилы, подключённые к ответу без участия пользователя. */
+  skillsUsed?: string[];
+  /** Скил, который записала модель. */
+  skillSaved?: string | null;
+  webSearches?: number;
 }
 
 export interface ChatOverrides {

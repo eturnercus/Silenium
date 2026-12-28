@@ -33,6 +33,45 @@ pub trait TokenSink {
     }
 }
 
+/// Не показывает вызовы инструментов: это разговор модели с программой, а не ответ.
+pub struct ToolFilter<'a> {
+    inner: &'a mut dyn TokenSink,
+    text: String,
+    sent: usize,
+}
+
+impl<'a> ToolFilter<'a> {
+    pub fn new(inner: &'a mut dyn TokenSink) -> Self {
+        Self { inner, text: String::new(), sent: 0 }
+    }
+
+    fn send(&mut self, finished: bool) {
+        let end = crate::agent_tools::visible_len(&self.text, finished);
+        if end > self.sent {
+            self.inner.push(&self.text[self.sent..end]);
+            self.sent = end;
+        }
+    }
+
+    pub fn finish(&mut self) {
+        self.send(true);
+        self.inner.flush();
+    }
+}
+
+impl TokenSink for ToolFilter<'_> {
+    fn push(&mut self, delta: &str) {
+        self.text.push_str(delta);
+        self.send(false);
+    }
+    fn flush(&mut self) {
+        self.inner.flush();
+    }
+    fn emitted_chars(&self) -> usize {
+        self.text.len()
+    }
+}
+
 pub struct StreamSink {
     app: AppHandle,
     chat_id: String,

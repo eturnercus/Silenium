@@ -25,9 +25,27 @@ impl Drop for Running {
     }
 }
 
+/// Общее для всех программ llama.cpp: без окна консоли и без пустого ожидания потоков.
+/// Ожидающие потоки крутились вхолостую, и рядом с тяжёлой программой модель почти
+/// останавливалась: ответ за 9 секунд растягивался больше чем на 22.
+pub fn tune(cmd: &mut Command) {
+    cmd.env("OMP_WAIT_POLICY", "PASSIVE").env("KMP_BLOCKTIME", "0");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+}
+
+pub fn is_closing() -> bool {
+    CLOSING.load(Ordering::SeqCst)
+}
+
 /// Перед выходом из программы: процесс модели и файл с запросом не должны остаться после неё.
 pub fn shutdown() {
     CLOSING.store(true, Ordering::SeqCst);
+    crate::llama_server::stop();
     let start = Instant::now();
     while RUNNING.load(Ordering::SeqCst) > 0 && start.elapsed() < Duration::from_secs(3) {
         thread::sleep(Duration::from_millis(20));
@@ -50,6 +68,8 @@ pub struct LlamaCliConfig {
     pub mlock: bool,
     pub mmap: bool,
     pub kv_offload: bool,
+    /// Грамматика ответа (GBNF), если нужна строгая форма.
+    pub grammar: Option<String>,
 }
 
 pub struct LlamaCliRunner;
@@ -74,6 +94,9 @@ impl LlamaCliRunner {
             cmd.arg(flag).arg(value);
         }
         cmd.args(["--no-display-prompt", "--simple-io", "--no-escape", "-no-cnv"]);
+        if let Some(g) = &cfg.grammar {
+            cmd.arg("--grammar").arg(g);
+        }
         if cfg.mlock {
             cmd.arg("--mlock");
         }
@@ -103,12 +126,7 @@ impl LlamaCliRunner {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
+        tune(&mut cmd);
 
         let mut child = cmd
             .spawn()
@@ -206,7 +224,7 @@ fn valid_utf8_prefix(bytes: &[u8]) -> &str {
     }
 }
 
-fn error_tail(stderr: &str) -> String {
+pub fn error_tail(stderr: &str) -> String {
     let mut lines: Vec<&str> = stderr
         .lines()
         .filter(|l| l.contains("error") || l.contains("failed"))

@@ -7,6 +7,9 @@ const META_LABELS: Record<string, string> = {
   modelId: "chat.meta.model",
   promptTokens: "chat.meta.promptTokens",
   completionTokens: "chat.meta.completionTokens",
+  skills: "chat.meta.skills",
+  skillSaved: "chat.meta.skillSaved",
+  webSearches: "chat.meta.webSearches",
   maxTokensLimit: "chat.meta.maxTokensLimit",
   memoryRecalled: "chat.meta.memoryRecalled",
   injection: "chat.meta.injection",
@@ -47,6 +50,8 @@ export function MessageBubble({ message }: { message: ChatMessage }) {
   const summary = [
     isUser && hasAttachments && `${t("chat.attachments")}: ${message.attachments!.length}`,
     message.cancelled && t("chat.stopped"),
+    message.meta?.skills && `${t("chat.meta.skills")}: ${message.meta.skills}`,
+    message.meta?.skillSaved && `${t("chat.meta.skillSaved")}: ${message.meta.skillSaved}`,
     isAssistant && message.latencyMs != null && t("chat.seconds", { n: (message.latencyMs / 1000).toFixed(1) }),
     isAssistant && showTokens && completion != null && `${completion} ${t("chat.tokensOut")}`,
   ].filter(Boolean).join(", ");

@@ -46,10 +46,10 @@ Built artifacts: `src-tauri/target/release/bundle/`
 ### Where things are
 
 - `settings.rs` — all settings; `src/components/settings/settingsSchema.ts` — what Settings shows. A setting must change behavior: add it to both, plus texts `settings.fields.<section>.<key>` in `ru.json` and `en.json`.
-- `gguf_runner.rs` — the llama.cpp process path (default) and the embedded engine (feature `embedded-llama`, slower: built without AVX); `llama_runtime.rs` — finds or installs llama.cpp. Installers carry it from `src-tauri/bin/llama`, filled by `scripts/download-llama-*`.
+- `gguf_runner.rs` — the llama.cpp process path (default: `llama_server.rs` keeps the model loaded, `llama_cli.rs` is the one-shot fallback and is wrong for hybrid models such as Granite H) and the embedded engine (feature `embedded-llama`, slower: built without AVX); `llama_runtime.rs` — finds or installs llama.cpp. Installers carry it from `src-tauri/bin/llama`, filled by `scripts/download-llama-*`.
 - `inference.rs` — single-model chat; `agents.rs` — orchestration; `agent_tools.rs` — tool calls; `agent_workspace.rs` — file sandbox.
 - Search: `NetworkManager::search` tries DuckDuckGo, then Wikipedia. An empty result is an error, so the model does not make up an answer.
-- `skills.rs` — skills: folders with `SKILL.md` in `<data dir>/skills`. They only add prompt text; attached ids live in `ChatOverride.skills` and `AgentMember.skills`.
+- `skills.rs` — skills: folders with `SKILL.md` in `<data dir>/skills`. They only add prompt text. `skills::pick` attaches the obvious one, the model opens others with `skill_use` and writes with `skill_save` (settings `skills.autoUse`, `skills.modelAuthoring`; its own files carry `author: silenium-model`, others it cannot change); attached ids live in `ChatOverride.skills` and `AgentMember.skills`.
 - Look: colors and radii only from `src/styles/tokens.css` (five themes), icons from `src/components/ui/Icon.tsx`, no emoji. `--live` (amber) marks only what is running now.
 - `network.rs` — every outgoing request passes its policy (mode, allowlist, private addresses, rate limit).
 - `desktop_agent.rs` / `agent_webview.rs` — agent browser: preview and separate window.

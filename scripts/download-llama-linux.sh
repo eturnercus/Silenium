@@ -20,6 +20,7 @@ tar -xzf "$work/llama.tar.gz" -C "$work/files"
 bin="$(dirname "$(find "$work/files" -name llama-completion | head -1)")"
 mkdir -p "$dest"
 # -L: символические ссылки на библиотеки превращаются в файлы.
-cp -L "$bin/llama-completion" "$bin"/*.so* "$dest/"
+cp -L "$bin/llama-server" "$bin/llama-completion" "$bin"/*.so* "$dest/"
 curl -fsSL "https://raw.githubusercontent.com/ggml-org/llama.cpp/$tag/LICENSE" -o "$dest/LICENSE-llama.cpp"
 "$dest/llama-completion" --version
+"$dest/llama-server" --version

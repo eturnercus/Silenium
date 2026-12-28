@@ -3,10 +3,17 @@
 //! Формат обычный для ассистентов: в шапке между `---` стоят `name` и `description`,
 //! ниже идут инструкции. Рядом могут лежать справочные файлы. Скил только добавляет
 //! текст в подсказку: прав, инструментов и запуска программ он не даёт.
+//!
+//! Модель может сама открыть скил и записать новый. Свои скилы она помечает строкой
+//! `author: silenium-model` и переписывать может только их.
 
 use serde::Serialize;
 use std::fs;
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use crate::app_paths::write_atomic;
 
@@ -17,6 +24,9 @@ const MAX_TOTAL_BYTES: u64 = 5_000_000;
 /// Сколько символов инструкций попадает в подсказку: от одного скила и от всех вместе.
 const MAX_PROMPT_CHARS: usize = 6_000;
 const MAX_PROMPT_TOTAL: usize = 12_000;
+const MODEL_MARK: &str = "author: silenium-model";
+/// Больше скилов модель сама не создаёт: список должен оставаться обозримым.
+const MAX_BY_MODEL: usize = 50;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +39,8 @@ pub struct Skill {
     pub files: Vec<String>,
     /// Инструкции длиннее, чем помещается в подсказку.
     pub truncated: bool,
+    /// Скил написала модель, и человек его ещё не правил.
+    pub by_model: bool,
 }
 
 pub fn root() -> PathBuf {
@@ -187,6 +199,10 @@ fn walk(dir: &Path) -> Result<Vec<(String, u64)>, String> {
     Ok(found)
 }
 
+fn is_by_model(extra: &str) -> bool {
+    extra.lines().any(|l| l.trim() == MODEL_MARK)
+}
+
 fn load(root: &Path, id: &str) -> Result<Skill, String> {
     let dir = dir_of(root, id)?;
     let p = read_main(&dir.join(MAIN_FILE))?;
@@ -194,6 +210,7 @@ fn load(root: &Path, id: &str) -> Result<Skill, String> {
         name: if p.name.is_empty() { id.to_string() } else { p.name },
         id: id.to_string(),
         description: p.description,
+        by_model: is_by_model(&p.extra),
         truncated: p.body.chars().count() > MAX_PROMPT_CHARS,
         instructions: p.body,
         files: walk(&dir)?.into_iter().map(|f| f.0).filter(|f| f != MAIN_FILE).collect(),
@@ -216,7 +233,8 @@ pub fn list(root: &Path) -> Vec<Skill> {
     all
 }
 
-/// Создаёт скил или, если передан `id`, правит существующий.
+/// Создаёт скил или, если передан `id`, правит существующий. После правки человеком
+/// скил считается его собственным.
 pub fn save(
     root: &Path,
     id: Option<&str>,
@@ -231,10 +249,32 @@ pub fn save(
     let (id, extra) = match id {
         Some(id) => {
             let old = read_main(&dir_of(root, id)?.join(MAIN_FILE));
-            (id.to_string(), old.map(|p| p.extra).unwrap_or_default())
+            let extra = old.map(|p| p.extra).unwrap_or_default();
+            let kept = extra.lines().filter(|l| l.trim() != MODEL_MARK).map(|l| format!("{l}\n"));
+            (id.to_string(), kept.collect())
         }
         None => (free_id(root, name), String::new()),
     };
+    write(root, &id, name, description, &extra, body)
+}
+
+/// Скил от модели. Свой прежний скил с тем же названием она обновляет, чужой не трогает.
+pub fn save_by_model(root: &Path, name: &str, description: &str, instructions: &str) -> Result<Skill, String> {
+    let name = cut(name.trim().trim_matches(['"', '«', '»', '*', '#', ' ']), 80);
+    let body = cut(instructions.trim(), MAX_PROMPT_CHARS);
+    if name.is_empty() || body.chars().count() < 15 {
+        return Err("нужны название и понятные инструкции".into());
+    }
+    let all = list(root);
+    let own = all.iter().find(|s| s.by_model && slug(&s.name) == slug(&name));
+    if own.is_none() && all.iter().filter(|s| s.by_model).count() >= MAX_BY_MODEL {
+        return Err(format!("модель уже записала {MAX_BY_MODEL} скилов, удалите лишние"));
+    }
+    let id = own.map_or_else(|| free_id(root, &name), |s| s.id.clone());
+    write(root, &id, &name, &cut(description.trim(), 300), &format!("{MODEL_MARK}\n"), &body)
+}
+
+fn write(root: &Path, id: &str, name: &str, description: &str, extra: &str, body: &str) -> Result<Skill, String> {
     let text = format!(
         "---\nname: {}\ndescription: {}\n{extra}---\n\n{body}\n",
         quote(name),
@@ -243,9 +283,253 @@ pub fn save(
     if text.len() as u64 > MAX_MAIN_BYTES {
         return Err(format!("Инструкции больше {} КБ", MAX_MAIN_BYTES / 1000));
     }
-    fs::create_dir_all(root.join(&id)).map_err(|e| e.to_string())?;
-    write_atomic(&root.join(&id).join(MAIN_FILE), text.as_bytes())?;
-    load(root, &id)
+    fs::create_dir_all(root.join(id)).map_err(|e| e.to_string())?;
+    write_atomic(&root.join(id).join(MAIN_FILE), text.as_bytes())?;
+    load(root, id)
+}
+
+/// Начала значимых слов: так «отчёт» находит «отчёта» без словаря.
+fn stems(text: &str) -> HashSet<String> {
+    const COMMON: &[&str] = &[
+        "когда", "нужно", "нужен", "нужна", "просят", "проси", "польз", "чтобы", "напиш", "сдела", "сделат",
+        "делат", "помог", "можно", "какой", "какие", "котор", "этого", "этот", "скил", "скилл", "для",
+        "when", "user", "asks", "asked", "need", "needs", "with", "that", "this", "write", "make", "help",
+        "from", "your", "skill", "using", "what", "into",
+    ];
+    text.to_lowercase()
+        .replace('ё', "е")
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 4)
+        .map(|w| w.chars().take(5).collect::<String>())
+        .filter(|w| !COMMON.iter().any(|c| c.chars().take(5).eq(w.chars())))
+        .collect()
+}
+
+/// Скилы, которые явно подходят к сообщению: названы в нём или совпали хотя бы два слова.
+/// Небольшие модели открывают скилы сами через раз, поэтому очевидное подбирает программа.
+pub fn pick(all: &[Skill], message: &str) -> Vec<Skill> {
+    let said = stems(message);
+    let mut hits: Vec<(usize, &Skill)> = all
+        .iter()
+        .filter_map(|s| {
+            let name = stems(&s.name);
+            let common = stems(&format!("{} {}", s.name, s.description)).intersection(&said).count();
+            let named = !name.is_empty() && name.is_subset(&said);
+            (named || common >= 2).then_some((common + if named { 10 } else { 0 }, s))
+        })
+        .collect();
+    hits.sort_by_key(|h| std::cmp::Reverse(h.0));
+    hits.into_iter().take(2).map(|h| h.1.clone()).collect()
+}
+
+/// Есть ли у скила общее слово с задачей. Небольшая модель открывает всё, что видит в списке,
+/// поэтому далёкие от задачи скилы ей не показываются.
+pub fn is_near(s: &Skill, message: &str) -> bool {
+    !stems(&format!("{} {}", s.name, s.description)).is_disjoint(&stems(message))
+}
+
+/// Скил по названию, которое написала модель.
+pub fn find<'a>(all: &'a [Skill], name: &str) -> Option<&'a Skill> {
+    let wanted = slug(name);
+    all.iter().find(|s| s.id == name.trim() || slug(&s.name) == wanted)
+}
+
+/// Список для подсказки: название и когда применять.
+pub fn catalog(all: &[Skill], en: bool) -> String {
+    let title = if en {
+        "Skills you can open with skill_use (open one before a task it fits):"
+    } else {
+        "Скилы, которые можно открыть через skill_use (открой перед задачей, к которой скил подходит):"
+    };
+    let lines = all.iter().take(30).map(|s| format!("\n- {}: {}", s.name, cut(&s.description, 160)));
+    format!("{title}{}", lines.collect::<String>())
+}
+
+/// Ответ на skill_use: сами инструкции и список справочных файлов.
+pub fn opened(s: &Skill, en: bool) -> String {
+    let body = cut(&s.instructions, MAX_PROMPT_CHARS);
+    let files = match (s.files.is_empty(), en) {
+        (true, _) => String::new(),
+        (_, true) => format!("\n\nFiles (skill_file tool): {}", s.files.join(", ")),
+        (_, false) => format!("\n\nФайлы (инструмент skill_file): {}", s.files.join(", ")),
+    };
+    if en {
+        format!("Skill \"{}\":\n{body}{files}\n\nNow do the user's task following this skill.", s.name)
+    } else {
+        format!("Скил «{}»:\n{body}{files}\n\nТеперь выполни задачу пользователя по этому скилу.", s.name)
+    }
+}
+
+/// Пользователь прямо просит создать скил, а не применить его.
+pub fn wants_new(message: &str) -> bool {
+    static ASK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)(?:^|[^\p{L}])(?:созда(?:й|йте|ть)|напиш(?:и|ите)|написать|сдела(?:й|йте|ть)|состав(?:ь|ьте|ить)|придума(?:й|йте|ть)|сохрани(?:те|ть)?|запиши(?:те)?|добав(?:ь|ьте|ить)|create|make|write|save|draft|add)[^\p{L}][^.!?\n]{0,60}?(?:скилл?|skill)(?:$|[^\p{L}])",
+        )
+        .expect("регулярное выражение")
+    });
+    static USE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)примен|использу|с помощью|через скил|\busing\b|\bwith (?:the|my)\b|\bvia\b").expect("регулярное выражение")
+    });
+    ASK.find(message).is_some_and(|m| !USE.is_match(m.as_str()))
+}
+
+/// Просьба запомнить способ работы: повод записать скил и для небольшой модели.
+pub fn worth_keeping(message: &str) -> bool {
+    static KEEP: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)запомни|на будущее|впредь|отныне|(?:теперь|пиши|делай|отвечай) всегда|всегда (?:пиши|делай|отвечай)|каждый раз|remember|from now on|in (?:the )?future|every time|always (?:write|answer|reply|use|do)")
+            .expect("регулярное выражение")
+    });
+    KEEP.is_match(message)
+}
+
+/// Просьба запомнить, как писать или отвечать. «Запомни, меня зовут Аня» сюда не относится: это для памяти.
+pub fn is_lasting_rule(message: &str) -> bool {
+    static HOW: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?:^|[^\p{L}])(?:пиши|пишите|делай|делайте|отвечай|отвечайте|используй|оформляй|начинай|заканчивай|write|answer|reply|respond|format|start|end|use)(?:$|[^\p{L}])")
+            .expect("регулярное выражение")
+    });
+    worth_keeping(message) && HOW.is_match(message)
+}
+
+/// Язык скила — язык просьбы, а не интерфейса.
+pub fn in_english(message: &str, default: bool) -> bool {
+    let has = |f: fn(char) -> bool| message.chars().any(f);
+    match (has(|c| ('а'..='я').contains(&c) || ('А'..='Я').contains(&c)), has(|c| c.is_ascii_alphabetic())) {
+        (true, _) => false,
+        (false, true) => true,
+        _ => default,
+    }
+}
+
+/// Просьба про сказанное раньше: «сохрани это как скил».
+pub fn refers_back(message: &str) -> bool {
+    message
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| ["это", "этого", "этот", "эту", "выше", "предыдущий", "this", "that", "above"].contains(&w))
+}
+
+/// Диалог, в котором модель пишет скил. Образцы идут отдельными репликами: без них небольшая
+/// модель придумывает шаги не о том, а из общей реплики переписывает образец в ответ.
+pub fn draft_dialog(message: &str, context: &str, en: bool) -> Vec<(String, String)> {
+    let (system, before, samples) = if en {
+        (
+            "You write rules an assistant later follows when it answers. The rules say what the text of the answer must be: \
+             length, language, order of parts, tone. Take the wishes from the request and add nothing else.",
+            "What came before the request:",
+            [
+                (
+                    "A skill for film reviews: five sentences, no spoilers, a score at the end",
+                    "NAME: Film review\nWHEN: the user asks for a film review\nINSTRUCTIONS:\n1. Write exactly five sentences.\n\
+                     2. Do not reveal the plot or the ending.\n3. End with a score from 1 to 10.",
+                ),
+                (
+                    "Make a skill to solve maths problems for a school student",
+                    "NAME: Maths for school\nWHEN: the user asks to solve a maths problem\nINSTRUCTIONS:\n\
+                     1. Show the solution step by step.\n2. Explain each step in simple words.\n3. Put the final answer on the last line.",
+                ),
+            ],
+        )
+    } else {
+        (
+            "Ты составляешь правила, по которым ассистент потом пишет ответы. Правила говорят, каким должен быть текст ответа: \
+             длина, язык, порядок частей, тон. Бери пожелания из просьбы и не добавляй лишнего.",
+            "Что было до просьбы:",
+            [
+                (
+                    "Скил для отзывов о фильмах: пять предложений, без спойлеров, в конце оценка",
+                    "НАЗВАНИЕ: Отзыв о фильме\nКОГДА: просят написать отзыв о фильме\nИНСТРУКЦИИ:\n1. Напиши ровно пять предложений.\n\
+                     2. Не раскрывай сюжет и развязку.\n3. В конце поставь оценку от 1 до 10.",
+                ),
+                (
+                    "Сделай скил, чтобы решать задачи по математике для школьника",
+                    "НАЗВАНИЕ: Математика для школьника\nКОГДА: просят решить задачу по математике\nИНСТРУКЦИИ:\n\
+                     1. Покажи решение по шагам.\n2. Объясни каждый шаг простыми словами.\n3. Последней строкой напиши ответ.",
+                ),
+            ],
+        )
+    };
+    let mut dialog = vec![("system".to_string(), system.to_string())];
+    for (ask, reply) in samples {
+        dialog.push(("user".into(), ask.into()));
+        dialog.push(("assistant".into(), reply.into()));
+    }
+    let context = context.trim();
+    dialog.push(("user".into(), match context.is_empty() {
+        true => message.trim().to_string(),
+        false => format!("{before}\n{}\n\n{}", cut(context, 3000), message.trim()),
+    }));
+    dialog
+}
+
+/// Та же форма для llama.cpp: небольшая модель не может от неё отступить.
+pub fn draft_grammar(en: bool) -> String {
+    let [name, when, steps] = if en { ["NAME", "WHEN", "INSTRUCTIONS"] } else { ["НАЗВАНИЕ", "КОГДА", "ИНСТРУКЦИИ"] };
+    format!(
+        r#"root ::= "{name}: " name "\n{when}: " line "\n{steps}:\n1. " line "\n2. " line "\n3. " line ("\n4. " line)?
+name ::= [^\n:*]{{4,50}}
+line ::= [^\n]{{12,160}}"#
+    )
+}
+
+/// Описание с темой из самой просьбы: по этим словам `pick` потом находит скил, как бы модель его ни назвала.
+pub fn with_topic(when: &str, message: &str) -> String {
+    static TOPIC: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)(?:скилл?|skill),?\s+([^:.,;!?\n]{4,100})").expect("регулярное выражение"));
+    static REMEMBER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^\W*(?:запомни(?:те)?|на будущее|впредь|отныне|remember|from now on|in (?:the )?future|[\s,:—-])+")
+            .expect("регулярное выражение")
+    });
+    let topic = match TOPIC.captures(message).and_then(|c| c.get(1)) {
+        Some(m) => m.as_str().trim().to_string(),
+        None if worth_keeping(message) => cut(REMEMBER.replace(message, "").trim(), 100),
+        None => String::new(),
+    };
+    match topic.is_empty() || when.to_lowercase().contains(&topic.to_lowercase()) {
+        true => when.trim().to_string(),
+        false => format!("{} ({topic})", when.trim().trim_end_matches('.')),
+    }
+}
+
+/// Небольшие модели теряют часть пожеланий, поэтому просьба хранится в скиле дословно.
+pub fn with_wishes(body: &str, message: &str, en: bool) -> String {
+    let title = if en { "The user's own words, they matter most:" } else { "Слова пользователя, они важнее всего:" };
+    format!("{title} {}\n\n{}", cut(&message.split_whitespace().collect::<Vec<_>>().join(" "), 600), body.trim())
+}
+
+/// Разбирает форму из `draft_dialog`: название, когда применять, инструкции.
+pub fn read_draft(text: &str) -> Option<(String, String, String)> {
+    let (mut name, mut when, mut body) = (String::new(), String::new(), Vec::new());
+    let mut in_body = false;
+    for line in text.lines().filter(|l| !l.trim_start().starts_with("```")) {
+        let plain = line.trim().trim_matches(['*', '#', ' ']);
+        let (key, value) = plain.split_once(':').unwrap_or((plain, ""));
+        let value = value.trim().trim_matches(['*', '"', ' ']).to_string();
+        match key.trim().trim_matches('*').to_uppercase().as_str() {
+            "НАЗВАНИЕ" | "NAME" if name.is_empty() && !in_body => name = value,
+            "КОГДА" | "ОПИСАНИЕ" | "WHEN" | "DESCRIPTION" if when.is_empty() && !in_body => when = value,
+            "ИНСТРУКЦИИ" | "INSTRUCTIONS" if !in_body => {
+                in_body = true;
+                body.push(value);
+            }
+            _ if in_body => body.push(line.trim_end().to_string()),
+            _ => {}
+        }
+    }
+    let body = body.join("\n").trim().to_string();
+    (!name.is_empty() && !body.is_empty()).then_some((name, when, body))
+}
+
+/// Что увидит пользователь после записи скила.
+pub fn saved_note(s: &Skill, en: bool) -> String {
+    let (title, when) = if en {
+        (format!("Saved the skill \"{}\". You can edit or delete it in Skills.", s.name), "When to use:")
+    } else {
+        (format!("Скил «{}» сохранён. Изменить или удалить его можно в разделе «Скилы».", s.name), "Когда применять:")
+    };
+    let when = if s.description.is_empty() { String::new() } else { format!("\n\n{when} {}", s.description) };
+    format!("{title}{when}\n\n{}", s.instructions)
 }
 
 /// Копирует к себе папку с SKILL.md или отдельный файл с инструкциями.
@@ -444,6 +728,93 @@ mod tests {
     }
 
     #[test]
+    fn model_writes_only_its_own_skills() {
+        let t = Tmp::new();
+        let root = t.0.join("skills");
+        let mine = save(&root, None, "Отчёт", "Когда просят отчёт", "Пиши три пункта").unwrap();
+        let a = save_by_model(&root, "«Отчёт»", "d", "1. Собери факты по порядку").unwrap();
+        assert!(a.by_model && a.id != mine.id && !mine.by_model);
+        let b = save_by_model(&root, "отчёт", "d", "1. Собери факты и сделай вывод").unwrap();
+        assert_eq!((b.id.as_str(), list(&root).len()), (a.id.as_str(), 2));
+        assert_eq!(load(&root, &mine.id).unwrap().instructions, "Пиши три пункта");
+        // Человек поправил скил: теперь модель его не переписывает.
+        assert!(!save(&root, Some(&a.id), "Отчёт", "d", "Мой текст инструкций").unwrap().by_model);
+        assert_ne!(save_by_model(&root, "Отчёт", "d", "1. Совсем другой текст").unwrap().id, a.id);
+        assert!(save_by_model(&root, "x", "", "коротко").is_err());
+    }
+
+    #[test]
+    fn fitting_skill_is_picked() {
+        let t = Tmp::new();
+        let root = t.0.join("skills");
+        save(&root, None, "Недельный отчёт", "Когда просят отчёт за неделю", "x").unwrap();
+        save(&root, None, "Проверка кода", "Когда просят проверить код или найти в нём ошибку", "x").unwrap();
+        save(&root, None, "commit-message", "When the user asks for a commit message", "x").unwrap();
+        let all = list(&root);
+        let names = |m: &str| pick(&all, m).into_iter().map(|s| s.name).collect::<Vec<_>>();
+        assert_eq!(names("Сделай недельный отчет: починил вход"), ["Недельный отчёт"]);
+        assert_eq!(names("Write a commit message: fixed login"), ["commit-message"]);
+        assert_eq!(names("Найди ошибку и проверь функцию"), ["Проверка кода"]);
+        for m in ["Привет, как дела?", "Когда нужно поливать кактус?", "Write a poem for the user", ""] {
+            assert!(names(m).is_empty(), "{m}");
+        }
+        let near = |m: &str| all.iter().filter(|s| is_near(s, m)).count();
+        assert_eq!((near("Узнай погоду в Москве"), near("Нужен отчёт за май")), (0, 1));
+        assert_eq!(find(&all, "недельный-отчёт").unwrap().name, "Недельный отчёт");
+        assert_eq!(find(&all, "Commit message").unwrap().name, "commit-message");
+        assert!(find(&all, "другое").is_none());
+
+        let when = with_topic("создание коммитов в git.", "Создай скил для сообщений коммитов: коротко, на английском");
+        assert_eq!(when, "создание коммитов в git (для сообщений коммитов)");
+        save_by_model(&root, "Скрипт", &when, "1. Пиши коротко и ясно.").unwrap();
+        assert!(pick(&list(&root), "Напиши сообщение для коммита: исправил вход").iter().any(|s| s.name == "Скрипт"));
+        assert_eq!(with_topic("когда просят", "Сохрани это как скил"), "когда просят");
+    }
+
+    #[test]
+    fn request_for_a_new_skill_is_recognised() {
+        for m in ["Создай скил для проверки кода", "напиши мне скилл: письма клиентам", "Сохрани это как скил",
+            "Create a skill for release notes", "Please save this as a skill."] {
+            assert!(wants_new(m), "{m}");
+            assert_eq!(refers_back(m), m.contains("это") || m.contains("this"), "{m}");
+        }
+        for m in ["Напиши отчёт, используя скил «Отчёт»", "Какие скилы есть?", "Write a report using the skill",
+            "Напиши про скиллы в играх", "Сделай отчёт. Скил уже включён", "make a skillet recipe"] {
+            assert!(!wants_new(m), "{m}");
+        }
+    }
+
+    #[test]
+    fn draft_form_is_read() {
+        let text = "**НАЗВАНИЕ:** Проверка кода\nКОГДА: просят проверить код\n\n**ИНСТРУКЦИИ:**\n1. Прочитай код: весь.\n2. Найди ошибки.";
+        let (n, w, b) = read_draft(text).unwrap();
+        assert_eq!((n.as_str(), w.as_str()), ("Проверка кода", "просят проверить код"));
+        assert_eq!(b, "1. Прочитай код: весь.\n2. Найди ошибки.");
+        assert!(read_draft("NAME: A\nWHEN: b\nINSTRUCTIONS:\n1. go").is_some());
+        assert!(read_draft("Просто текст").is_none());
+        for (en, key) in [(false, "НАЗВАНИЕ"), (true, "NAME")] {
+            assert!(draft_grammar(en).starts_with(&format!("root ::= \"{key}: \" name \"\\n")));
+            let dialog = draft_dialog("Просьба", "Разговор", en);
+            assert_eq!((dialog.len(), dialog[5].1.contains("Разговор\n\nПросьба")), (6, true));
+            assert!(dialog[2].1.contains(key) && read_draft(&dialog[4].1).is_some());
+        }
+        assert!(with_wishes("1. Шаг", "Создай скил:\nкоротко", false).contains("Создай скил: коротко\n\n1. Шаг"));
+    }
+
+    #[test]
+    fn lasting_wish_is_recognised() {
+        for m in ["Запомни на будущее: письма пиши коротко", "Всегда отвечай списком", "From now on answer in French"] {
+            assert!(worth_keeping(m), "{m}");
+        }
+        assert!(is_lasting_rule("Запомни на будущее: письма клиентам пиши коротко") && !is_lasting_rule("Запомни, меня зовут Аня"));
+        assert_eq!(with_topic("просят письмо", "Запомни на будущее: письма клиентам пиши коротко"), "просят письмо (письма клиентам пиши коротко)");
+        assert!(in_english("Create a skill", false) && !in_english("Скил для git", true) && in_english("2+2", true));
+        for m in ["Напиши сообщение для коммита", "What is 2+2?", "Почему кошки всегда спят?"] {
+            assert!(!worth_keeping(m), "{m}");
+        }
+    }
+
+    #[test]
     fn prompt_is_limited() {
         let skill = |n: usize| Skill {
             id: n.to_string(),
@@ -452,6 +823,7 @@ mod tests {
             instructions: "ы".repeat(50_000),
             files: vec![],
             truncated: true,
+            by_model: false,
         };
         let text = prompt(&[skill(1), skill(2), skill(3)], false).join("\n");
         assert!(text.chars().count() < MAX_PROMPT_TOTAL + 200 && text.contains("## S3"));

@@ -54,7 +54,7 @@ function newMember(lang: "ru" | "en"): AgentMember {
     },
     resources: {
       ramLimitMb: 8192, maxTokens: 1536,
-      temperature: 0.7, executionOrder: 0,
+      temperature: 0.3, executionOrder: 0,
     },
     tools: ["memory_query", "calculator"],
     skills: [],

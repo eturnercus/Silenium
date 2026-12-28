@@ -20,6 +20,7 @@ function baseSettings(): AppSettings {
     advanced: {},
     globalMessageInjection: {},
     innovation: {},
+    skills: { autoUse: true, modelAuthoring: true },
     security: {},
     agentGroups: [],
   };

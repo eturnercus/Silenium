@@ -18,7 +18,7 @@ export function defaultMember(partial: Partial<AgentMember> & Pick<AgentMember, 
     resources: {
       ramLimitMb: 8192,
       maxTokens: 2048,
-      temperature: 0.7,
+      temperature: 0.3,
       executionOrder: 0,
     },
     tools: ["memory_query", "calculator"],

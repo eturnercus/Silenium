@@ -12,6 +12,7 @@ mod inference;
 mod inference_cancel;
 mod llama_cli;
 mod llama_runtime;
+mod llama_server;
 mod llm_sanitize;
 mod memory;
 mod moe;
@@ -129,8 +130,8 @@ async fn send_chat(
     let flag = state.cancel.begin(&chat_id);
 
     let mut web = None;
-    if network::message_wants_web_search(&request.message) {
-        let allow = settings_engine::internet_allowed(&settings, Some(&chat_id));
+    let allow = settings_engine::internet_allowed(&settings, Some(&chat_id));
+    if network::message_wants_web_search(&request.message) || (allow && network::message_needs_fresh_facts(&request.message)) {
         let policy = FetchPolicy::from_settings(&settings, allow);
         let mut found = state
             .network
@@ -143,7 +144,14 @@ async fn send_chat(
     let inference = Arc::clone(&state.inference);
     let memory = Arc::clone(&state.memory);
     let cancel = Arc::clone(&state.cancel);
+    let network = Arc::clone(&state.network);
     blocking(move || {
+        // Модель ищет сама только в чате, которому разрешён интернет.
+        let online = settings_engine::internet_allowed(&settings, Some(&chat_id));
+        let policy = FetchPolicy::from_settings(&settings, online);
+        let find = |query: &str| {
+            tauri::async_runtime::block_on(network.search(query, &policy, Some(chat_id.clone()), None)).map(|(text, _)| text)
+        };
         let mut sink = settings
             .inference
             .streaming
@@ -153,6 +161,7 @@ async fn send_chat(
             &memory,
             &request,
             web.as_ref(),
+            online.then_some(&find as inference::SearchFn),
             sink.as_mut().map(|s| s as &mut dyn TokenSink),
             Some(&flag),
         );

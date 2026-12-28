@@ -53,6 +53,7 @@ jobs:
           ldd /usr/bin/silenium | tee libs.txt
           if grep "not found" libs.txt; then exit 1; fi
           /usr/lib/Silenium/llama/llama-completion --version
+          /usr/lib/Silenium/llama/llama-server --version
           code=0; SILENIUM_DATA_DIR=$RUNNER_TEMP/start timeout 15 xvfb-run -a silenium || code=$?
           test $code -eq 124
       - name: Bundled llama.cpp answers
@@ -95,11 +96,13 @@ jobs:
           Start-Process msiexec -Wait -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$dir`""
           $exe = (Get-ChildItem $dir -Recurse -Filter silenium.exe)[0]
           Get-ChildItem $exe.Directory -Recurse | Select-Object -ExpandProperty Name
-          foreach ($f in "llama-completion.exe", "msvcp140.dll", "vcruntime140.dll", "ggml-cpu-haswell.dll") {
+          foreach ($f in "llama-server.exe", "llama-completion.exe", "msvcp140.dll", "vcruntime140.dll", "ggml-cpu-haswell.dll") {
             if (-not (Test-Path (Join-Path $exe.Directory "llama/$f"))) { throw "$f is missing" }
           }
           & (Join-Path $exe.Directory "llama/llama-completion.exe") --version
           if ($LASTEXITCODE -ne 0) { throw "llama.cpp does not start" }
+          & (Join-Path $exe.Directory "llama/llama-server.exe") --version
+          if ($LASTEXITCODE -ne 0) { throw "llama-server does not start" }
           $env:SILENIUM_DATA_DIR = Join-Path $env:RUNNER_TEMP "start"
           $p = Start-Process $exe.FullName -PassThru
           Start-Sleep 12

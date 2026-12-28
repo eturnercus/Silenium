@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { chatHistory, useAppStore } from "../store/appStore";
 import { useModels } from "../hooks/useModels";
+import { useSkills } from "../hooks/useSkills";
 import { useChatScroll } from "../hooks/useChatScroll";
 import { MessageBubble } from "./chat/MessageBubble";
 import { ChatSettingsPanel } from "./chats/ChatSettingsPanel";
@@ -26,6 +27,7 @@ export function ChatView() {
     settings,
   } = useAppStore();
   const { models } = useModels();
+  const { refresh: refreshSkills } = useSkills();
   const [input, setInput] = useState("");
   const [notice, setNotice] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -172,6 +174,9 @@ export function ChatView() {
             maxTokensLimit: resp.maxTokensLimit,
             memoryRecalled: resp.memoryRecalled,
             injection: resp.injectionApplied ? t("chat.yes") : undefined,
+            skills: resp.skillsUsed?.join(", ") || undefined,
+            skillSaved: resp.skillSaved || undefined,
+            webSearches: resp.webSearches || undefined,
           },
         };
         if (streamOn) finalizeStreamMessage(chat.id, patch);
@@ -183,6 +188,8 @@ export function ChatView() {
       else addMessage(chat.id, { role: "assistant", content: error, error: true });
     }
     setActiveGeneration(null);
+    // Модель или команда могли записать новый скил.
+    refreshSkills().catch(console.error);
   };
 
   if (!chat) {
