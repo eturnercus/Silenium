@@ -21,6 +21,19 @@ const apk = execFileSync("find", ["src-tauri/gen/android/app/build/outputs/apk",
 adb("install", "-r", apk);
 // Зависший рабочий стол эмулятора не должен закрывать снимки, а клавиатура нужна экранная.
 sh("settings put global hide_error_dialogs 1; settings put secure show_ime_with_hard_keyboard 1");
+sh("pm disable-user --user 0 com.google.android.apps.nexuslauncher || true");
+// Окно «не отвечает» перехватывает касания. Чужое закрываем, а зависание самой программы — ошибка.
+async function closeSystemDialogs() {
+  for (let i = 0; i < 10; i++) {
+    const stuck = adb("shell", "dumpsys", "window", "windows").toString().match(/Application Not Responding: ([\w.]+)/)?.[1];
+    if (!stuck) return;
+    if (stuck === PKG) fail("программа не отвечает");
+    console.log("завис эмулятор:", stuck);
+    sh(`am force-stop ${stuck}`);
+    await sleep(2000);
+  }
+  fail("окно зависшего приложения не закрылось");
+}
 
 let ws, id = 0;
 const waiting = new Map();
@@ -67,6 +80,7 @@ await js(`const w = (ms) => new Promise((r) => setTimeout(r, ms));
   tap("Русский"); await w(800);
   for (let i = 0; i < 12 && !document.querySelector(".m3-app"); i++) { tap("Далее"); tap("Начать работу"); await w(400); }`);
 if (!(await js(`return !!document.querySelector(".m3-app")`))) fail("мастер первого запуска не завершился");
+await closeSystemDialogs();
 shot("2-app");
 
 // Клавиатура должна сжимать страницу, а не закрывать поле ввода.
@@ -76,7 +90,8 @@ const free = h / (await js("return devicePixelRatio")) - full;
 console.log("отступы под системные полосы:", Math.round(free));
 if (free < 30) fail("страница заходит под системные полосы");
 const y = await js(`const r = document.querySelector(".composer-input").getBoundingClientRect(); return (r.top + r.height / 2) * devicePixelRatio`);
-const top = Number(sh("dumpsys window | grep -m1 -o 'statusBars frame=\\[0,0\\]\\[[0-9]*,[0-9]*' || true").match(/(\d+)$/)?.[1] ?? 128);
+const top = Number(adb("shell", "dumpsys", "window").toString().match(/statusBars frame=\[0,0\]\[\d+,(\d+)\]/)?.[1] ?? 128);
+await closeSystemDialogs();
 adb("shell", "input", "tap", String(w / 2), String(Math.round(top + y)));
 let small = full;
 for (let i = 0; i < 20 && small > full - 100; i++) { await sleep(1000); small = await js("return innerHeight"); }
@@ -120,6 +135,7 @@ adb("uninstall", PKG);
 adb("install", release);
 adb("shell", "am", "start", "-W", "-n", `${PKG}/.MainActivity`);
 await sleep(25000);
+await closeSystemDialogs();
 shot("6-phone-apk");
 if (!sh(`pidof ${PKG} || true`)) fail("APK для телефонов закрылся после запуска");
 console.log("Готово");
