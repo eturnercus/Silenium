@@ -34,7 +34,7 @@ export function InferenceRuntimePanel({ ggufRuntime }: { ggufRuntime?: string })
     setLoading(false);
   };
 
-  // Без встроенного движка llama-cli нужен при любом выборе.
+  // Без встроенного движка llama.cpp нужен при любом выборе.
   const showCliInstall = ggufRuntime === "llama_cli" || status?.embeddedAvailable === false;
 
   if (!isTauri()) {

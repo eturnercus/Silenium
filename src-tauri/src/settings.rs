@@ -21,6 +21,7 @@ pub struct AppSettings {
     pub advanced: AdvancedSettings,
     pub global_message_injection: GlobalMessageInjection,
     pub innovation: InnovationSettings,
+    pub skills: SkillSettings,
     pub security: SecuritySettings,
     pub per_chat_overrides: HashMap<String, ChatOverride>,
     pub agent_groups: Vec<AgentGroupConfig>,
@@ -41,10 +42,27 @@ impl Default for AppSettings {
             advanced: AdvancedSettings::default(),
             global_message_injection: GlobalMessageInjection::default(),
             innovation: InnovationSettings::default(),
+            skills: SkillSettings::default(),
             security: SecuritySettings::default(),
             per_chat_overrides: HashMap::new(),
             agent_groups: Vec::new(),
         }
+    }
+}
+
+/// Что модель делает со скилами без участия пользователя.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SkillSettings {
+    /// Сама открывает подходящий скил.
+    pub auto_use: bool,
+    /// Сама пишет новые скилы.
+    pub model_authoring: bool,
+}
+
+impl Default for SkillSettings {
+    fn default() -> Self {
+        Self { auto_use: true, model_authoring: true }
     }
 }
 
@@ -230,10 +248,11 @@ impl Default for InferenceSettings {
         Self {
             gguf_runtime: "silenium_core".into(),
             context_length: 8192,
-            temperature: 0.7,
+            temperature: 0.3,
             top_p: 0.9,
             top_k: 40,
-            repeat_penalty: 1.1,
+            // Штраф запрещает повторять и точки со скобками: небольшая модель обрывает фразы.
+            repeat_penalty: 1.0,
             seed: -1,
             streaming: true,
         }
@@ -412,7 +431,7 @@ impl Default for AgentResources {
         Self {
             ram_limit_mb: 4096,
             max_tokens: 1024,
-            temperature: 0.7,
+            temperature: 0.3,
             execution_order: 0,
         }
     }

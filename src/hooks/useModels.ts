@@ -33,7 +33,7 @@ const useModelsStore = create<ModelsStore>((set) => ({
 }));
 
 export const STARTER_ID = "silenium-starter";
-export const STARTER_REPO = "bartowski/SmolLM2-360M-Instruct-GGUF";
+export const STARTER_REPO = "ibm-granite/granite-4.0-h-1b-GGUF";
 
 export function useModels() {
   const store = useModelsStore();

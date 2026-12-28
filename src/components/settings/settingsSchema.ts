@@ -1,7 +1,7 @@
 /** Все настройки программы. Название и пояснение берутся из settings.fields.<раздел>.<ключ>. */
 import type { IconName } from "../ui/Icon";
 export type Section =
-  | "system" | "inference" | "globalMessageInjection" | "innovation" | "memory"
+  | "system" | "inference" | "globalMessageInjection" | "innovation" | "skills" | "memory"
   | "network" | "security" | "devices" | "ui" | "advanced";
 
 export type Field = { s: Section; k: string } & (
@@ -49,6 +49,7 @@ export const SETTINGS: Record<string, { icon: IconName; fields: Field[] }> = {
       { s: "globalMessageInjection", k: "hiddenContext", type: "text", multiline: true },
       { s: "globalMessageInjection", k: "userSuffix", type: "text", multiline: true },
       ...toggle("globalMessageInjection", "injectTimestamp", "injectLocale"),
+      ...toggle("skills", "autoUse", "modelAuthoring"),
       ...toggle("innovation", "echoChamberBreaker", "emotionMirror", "metaCognitionLoop"),
       { s: "innovation", k: "metaCognitionInterval", type: "number", min: 1, max: 100 },
       ...toggle("innovation", "neuralWhisperMode"),

@@ -33,6 +33,8 @@ pub struct GenerateParams {
     pub mmap_enabled: bool,
     pub mlock_enabled: bool,
     pub kv_offload: bool,
+    /// Грамматика ответа (GBNF), если нужна строгая форма.
+    pub grammar: Option<String>,
     pub model_size_bytes: u64,
     pub prefer_cli: bool,
 }
@@ -330,7 +332,7 @@ pub fn generate_with_best_backend(
 
 fn run_cli_backend(
     p: &GenerateParams,
-    stream: Option<&mut dyn TokenSink>,
+    mut stream: Option<&mut dyn TokenSink>,
     cancel: Option<&AtomicBool>,
 ) -> Result<GenerateResult, String> {
     let n_ctx = p.context_len();
@@ -355,7 +357,28 @@ fn run_cli_backend(
         mlock: p.mlock_enabled,
         mmap: p.mmap_enabled,
         kv_offload: p.kv_offload,
+        grammar: p.grammar.clone(),
     };
+    if let Some(bin) = crate::llama_runtime::resolve_server_binary() {
+        let mut cb = |delta: &str| {
+            if let Some(s) = stream.as_mut() {
+                s.push(delta);
+            }
+        };
+        match crate::llama_server::generate(&bin, &cfg, Some(&mut cb), cancel) {
+            Ok(r) => {
+                return Ok(GenerateResult {
+                    text: r.text,
+                    prompt_tokens: r.prompt_tokens,
+                    completion_tokens: r.completion_tokens,
+                    cancelled: r.cancelled,
+                })
+            }
+            // Часть ответа уже на экране: второй способ дописал бы к ней другой ответ.
+            Err(e) if stream.as_ref().is_some_and(|s| s.emitted_chars() > 0) => return Err(format!("llama-server: {e}")),
+            Err(e) => tracing::warn!("llama-server: {e}; пробую разовый запуск"),
+        }
+    }
     let (text, cancelled) = match stream {
         Some(s) => {
             let mut cb = |delta: &str| s.push(delta);

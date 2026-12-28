@@ -50,6 +50,12 @@ pub fn resolve_cli_binary() -> Option<PathBuf> {
     })
 }
 
+/// Сервер из того же набора. Из папки с одной только разовой программой он не найдётся.
+pub fn resolve_server_binary() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
+    cli_dirs().into_iter().map(|d| d.join(name)).find(|p| p.is_file())
+}
+
 pub fn embedded_available() -> bool {
     cfg!(feature = "embedded-llama")
 }
@@ -162,6 +168,7 @@ pub async fn ensure_llama_cli(
         // Программе нужны соседние библиотеки (ggml, llama), поэтому ставится вся папка.
         let source = cli.parent().ok_or("неверный архив")?;
         let dest = llama_cli_dir();
+        crate::llama_server::stop();
         fs::remove_dir_all(&dest).map_err(|e| format!("llama-cli занят: {e}"))?;
         fs::rename(source, &dest).map_err(|e| format!("Не удалось установить llama-cli: {e}"))?;
         fs::write(dest.join("version.txt"), tag).map_err(|e| e.to_string())

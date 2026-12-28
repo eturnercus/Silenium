@@ -18,6 +18,7 @@ enum Family {
     Gemma,
     Phi,
     Zephyr,
+    Granite,
 }
 
 pub fn format_messages_prompt(model_path: &str, messages: &[Message]) -> Result<String, String> {
@@ -42,6 +43,7 @@ fn detect_family(model_path: &str) -> Family {
 fn family_from_template(t: &str) -> Option<Family> {
     [
         ("<|im_start|>", Family::ChatMl),
+        ("<|start_of_role|>", Family::Granite),
         ("<|start_header_id|>", Family::Llama3),
         ("<start_of_turn>", Family::Gemma),
         ("<|end|>", Family::Phi),
@@ -63,6 +65,8 @@ fn family_from_name(model_path: &str) -> Family {
         Family::Zephyr
     } else if name.contains("smollm") || name.contains("qwen") {
         Family::ChatMl
+    } else if name.contains("granite") {
+        Family::Granite
     } else if name.contains("llama") {
         Family::Llama3
     } else if name.contains("mistral") || name.contains("mixtral") {
@@ -178,6 +182,11 @@ fn format_for(family: Family, messages: &[Message]) -> String {
             "<|eot_id|>",
             "<|start_header_id|>assistant<|end_header_id|>\n\n",
         ),
+        Family::Granite => simple(
+            |r| format!("<|start_of_role|>{r}<|end_of_role|>"),
+            "<|end_of_text|>\n",
+            "<|start_of_role|>assistant<|end_of_role|>",
+        ),
         Family::Phi => simple(|r| format!("<|{r}|>\n"), "<|end|>\n", "<|assistant|>\n"),
         Family::Zephyr => simple(|r| format!("<|{r}|>\n"), "</s>\n", "<|assistant|>\n"),
         // У Gemma и Mistral нет роли system: инструкции идут в первую реплику пользователя.
@@ -271,6 +280,17 @@ mod tests {
             format_messages_prompt("model-Qwen2-1.5B.gguf", &m).unwrap(),
             "<|im_start|>system\nS<|im_end|>\n<|im_start|>user\nПривет<|im_end|>\n<|im_start|>assistant\n"
         );
+    }
+
+    #[test]
+    fn granite_roles() {
+        assert_eq!(
+            format_messages_prompt("granite-4.0-h-1b.gguf", &msgs(&[("system", "S"), ("user", "U")])).unwrap(),
+            "<|start_of_role|>system<|end_of_role|>S<|end_of_text|>\n<|start_of_role|>user<|end_of_role|>U<|end_of_text|>\n<|start_of_role|>assistant<|end_of_role|>"
+        );
+        assert_eq!(family_from_template("<|start_of_role|>"), Some(Family::Granite));
+        // У Granite 4.2 обычный ChatML.
+        assert_eq!(family_from_template("<|im_start|>system"), Some(Family::ChatMl));
     }
 
     #[test]

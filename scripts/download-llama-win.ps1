@@ -30,8 +30,8 @@ try {
     # Программе нужны соседние DLL; остальные утилиты в установщик не берём.
     New-Item -ItemType Directory -Force -Path $Dest | Out-Null
     Get-ChildItem $Cli.DirectoryName -File |
-        Where-Object { $_.Name -like "LICENSE*" -or $_.Name -eq $Cli.Name -or
-            ($_.Extension -eq ".dll" -and $_.Name -notmatch "^llama-(?!common|completion|cli).*-impl") } |
+        Where-Object { $_.Name -like "LICENSE*" -or $_.Name -in $Cli.Name, "llama-server.exe" -or
+            ($_.Extension -eq ".dll" -and $_.Name -notmatch "^llama-(?!common|completion|cli|server).*-impl") } |
         Copy-Item -Destination $Dest -Force
     Invoke-WebRequest "https://raw.githubusercontent.com/ggml-org/llama.cpp/master/LICENSE" -OutFile (Join-Path $Dest "LICENSE-llama.cpp") -UseBasicParsing
 

@@ -149,7 +149,7 @@ fn default_chat_system_prompt(settings: &AppSettings) -> &'static str {
          Do not repeat the same reply; use the conversation history."
     } else {
         "Ты — Silenium, полезный локальный ассистент. Отвечай по существу на языке пользователя. \
-         Если просят код — сразу пиши готовый код в блоке ```язык. \
+         Если просят код, пиши его целиком, отдельным блоком. \
          Не повторяй один и тот же ответ; учитывай историю диалога."
     }
 }

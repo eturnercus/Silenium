@@ -242,12 +242,12 @@ export const useAppStore = create<AppStore>((set, get) => ({
       title: `${i18n.t("chat.defaultTitle")} ${n}`,
       modelId: "silenium-starter",
       messages: [],
-      permissions: defaultPerms(),
+      permissions: { ...defaultPerms(), internet: get().settings?.network?.allowInternet === true },
       memoryAccess: "CHAT_ONLY",
       systemPrompt: "",
       ramLimitMb: 8192,
       maxTokens: 512,
-      temperature: (get().settings?.inference?.temperature as number) ?? 0.7,
+      temperature: (get().settings?.inference?.temperature as number) ?? 0.3,
     };
     set((s) => {
       const chats = [...s.chats, chat];

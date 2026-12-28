@@ -137,7 +137,10 @@
       "rounds": "Rounds",
       "status": "Status",
       "agents": "Agent messages",
-      "stopped": "Stopped"
+      "stopped": "Stopped",
+      "skills": "Skill",
+      "skillSaved": "Saved skill",
+      "webSearches": "Web searches"
     },
     "camera": "Camera",
     "mic": "Microphone",
@@ -158,9 +161,9 @@
     "modeTeamDisabled": "Create a team in Agents first",
     "singleModelHint": "The model below generates replies in this chat.",
     "teamModelHint": "Each agent uses its own model — chat-wide model selection is hidden.",
-    "starterDownloadHint": "A small model (about 270 MB) to try the app.",
+    "starterDownloadHint": "Granite 4.0 by IBM, 1B parameters, about 900 MB. Opens skills on its own and writes new ones.",
     "starterDownloadBtn": "Download Silenium Starter",
-    "starterLimitHint": "Starter (~360M) — for complex or slang questions, use a 1B+ Q4 GGUF model from Models.",
+    "starterLimitHint": "Starter is small and can get facts wrong. For harder tasks, download Granite 4.2 3B or 8B in Models.",
     "agentGroup": "Agent team",
     "agentTeam": "Agent team",
     "agentNoResponse": "Team returned no response",
@@ -234,18 +237,18 @@
     "language": "Interface language",
     "inference": {
       "runtimeTitle": "Engine status",
-      "runtimeDesc": "The built-in engine needs no installation. llama-cli is a separate program by the llama.cpp authors.",
+      "runtimeDesc": "The built-in engine needs no installation. llama.cpp is a separate program by its own authors.",
       "runtimeBrowser": "Available only in the Tauri desktop app.",
       "activeEngine": "Active path",
       "embeddedEngine": "Silenium Core",
-      "cliFallback": "llama-cli",
+      "cliFallback": "llama.cpp",
       "cliVersion": "CLI version",
       "notInstalled": "not installed",
-      "installLlama": "Install llama-cli",
-      "reinstallLlama": "Reinstall llama-cli",
+      "installLlama": "Install llama.cpp",
+      "reinstallLlama": "Reinstall llama.cpp",
       "engines": {
         "silenium_core": "built-in",
-        "llama_cli": "llama-cli",
+        "llama_cli": "llama.cpp",
         "none": "not installed"
       },
       "ready": "Ready",
@@ -546,6 +549,16 @@
           "title": "Log level",
           "desc": "Takes effect after a restart"
         }
+      },
+      "skills": {
+        "autoUse": {
+          "title": "The model opens skills on its own",
+          "desc": "A fitting skill is used for the reply without your action, in chats and teams"
+        },
+        "modelAuthoring": {
+          "title": "The model writes new skills",
+          "desc": "When you ask, or to remember a way of working. It never changes your own skills"
+        }
       }
     },
     "options": {
@@ -575,7 +588,7 @@
       },
       "ggufRuntime": {
         "silenium_core": "Built-in (recommended)",
-        "llama_cli": "llama-cli (external program)"
+        "llama_cli": "llama.cpp (external program)"
       }
     }
   },
@@ -714,7 +727,7 @@
       "sileniumTitle": "How Silenium fits in",
       "sileniumBody": "Silenium runs MoE GGUF models locally via llama.cpp / Silenium Core.",
       "sileniumPoint1": "Models tab marks Mixtral, DeepSeek-MoE, Phi-MoE, etc. with an MoE chip and active-expert hint.",
-      "sileniumPoint2": "The engine choice in settings (built-in or llama-cli) has nothing to do with experts inside a model.",
+      "sileniumPoint2": "The engine choice in settings (built-in or llama.cpp) has nothing to do with experts inside a model.",
       "sileniumPoint3": "MoE needs enough RAM/VRAM and Q4 quants: only part of weights activate, but the file stays large.",
       "sourceNote": "Adapted from the «AI in human language» series:",
       "sourceLink": "Mixture of Experts (MoE) architecture — Habr (RU)"
@@ -901,7 +914,7 @@
     "statusDisabled": "Off in settings"
   },
   "skills": {
-    "intro": "A skill is a set of instructions for a certain kind of work. Attach it to a chat or an agent and the model will follow it. Ready-made skills with a SKILL.md file work too.",
+    "intro": "A skill is a set of instructions for a particular job. The model opens a fitting one on its own and writes a new one when you ask \"create a skill for…\". You can also attach a skill to a chat or agent permanently, or add a ready one with a SKILL.md file.",
     "create": "New skill",
     "importFile": "Add a file",
     "importFolder": "Add a folder",
@@ -912,18 +925,18 @@
     "instructionsPh": "Describe the steps, style and answer format",
     "limitHint": "The model gets the first 6,000 characters of one skill and at most 12,000 of all skills. A small model follows a shorter text better.",
     "save": "Save skill",
-    "savedNote": "Skill “{{name}}” saved. Turn it on in chat properties or for an agent.",
-    "importedNote": "Skill “{{name}}” added. Read its instructions before turning it on.",
+    "savedNote": "Skill \"{{name}}\" saved. The model will open it when it fits the task.",
+    "importedNote": "Skill \"{{name}}\" added. Read its instructions: the model may open it on its own.",
     "edit": "Open and edit",
     "delete": "Delete skill",
     "deleteConfirm": "Delete the skill “{{name}}” with its files? It cannot be restored.",
     "usage": "Attached to {{chats}} chats, {{agents}} agents.",
-    "unused": "Not attached anywhere yet.",
+    "unused": "Opens when it fits the task.",
     "files": "Reference files: {{count}}.",
     "truncated": "The text is long; the model will see only the beginning.",
     "count": "Skills: {{count}}",
     "pick": "Skills",
-    "pickHint": "The model gets the instructions of the selected skills.",
+    "pickHint": "Selected skills always apply; the model opens the others when they fit.",
     "teamHint": "Every agent of the team gets these skills on top of its own.",
     "openPage": "Create or add a skill",
     "emptyTitle": "No skills yet. Start with an example",
@@ -945,6 +958,7 @@
         "description": "When claims have to be checked against sources on the internet",
         "instructions": "1. List the claims that can be checked.\n2. Look for confirmation on the internet if search is available.\n3. Rate each one: true, false or could not be checked. Give the source address next to it.\n4. Do not present a guess as a checked fact."
       }
-    }
+    },
+    "byModel": "Written by the model, please check it."
   }
 }

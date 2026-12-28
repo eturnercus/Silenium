@@ -124,6 +124,7 @@ export function SkillsView() {
             <h3>{s.name}</h3>
             {s.description && <p>{s.description}</p>}
             <p className="field-hint">
+              {s.byModel && `${t("skills.byModel")} `}
               {usage(s.id)}
               {s.files.length > 0 && ` ${t("skills.files", { count: s.files.length })}`}
               {s.truncated && ` ${t("skills.truncated")}`}
