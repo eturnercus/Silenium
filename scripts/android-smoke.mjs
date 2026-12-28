@@ -22,6 +22,8 @@ adb("install", "-r", apk);
 // Зависший рабочий стол эмулятора не должен закрывать снимки, а клавиатура нужна экранная.
 sh("settings put global hide_error_dialogs 1; settings put secure show_ime_with_hard_keyboard 1");
 sh("pm disable-user --user 0 com.google.android.apps.nexuslauncher || true");
+// Сразу после загрузки система меняет оформление и пересоздаёт окна: ждём, пока она успокоится.
+await sleep(45000);
 // Окно «не отвечает» перехватывает касания. Чужое закрываем, а зависание самой программы — ошибка.
 async function closeSystemDialogs() {
   for (let i = 0; i < 10; i++) {
@@ -59,7 +61,8 @@ const js = async (body) => {
   const n = ++id;
   const reply = new Promise((r) => waiting.set(n, r));
   ws.send(JSON.stringify({ id: n, method: "Runtime.evaluate", params: { expression: `(async()=>{${body}})()`, awaitPromise: true, returnByValue: true } }));
-  const { result } = await reply;
+  const late = sleep(600000).then(() => { throw new Error("страница не ответила за 10 минут"); });
+  const { result } = await Promise.race([reply, late]);
   if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? JSON.stringify(result.exceptionDetails.exception?.value));
   return result.result.value;
 };
@@ -75,10 +78,12 @@ const engine = await call("get_llama_runtime_status");
 console.log("движок:", engine);
 if (!engine.cliReady) fail("llama.cpp внутри APK не найден");
 
-await js(`const w = (ms) => new Promise((r) => setTimeout(r, ms));
-  const tap = (t) => [...document.querySelectorAll("button")].find((b) => b.innerText.includes(t))?.click();
-  tap("Русский"); await w(800);
-  for (let i = 0; i < 12 && !document.querySelector(".m3-app"); i++) { tap("Далее"); tap("Начать работу"); await w(400); }`);
+for (let i = 0; i < 40; i++) {
+  const done = await js(`if (document.querySelector(".m3-app")) return true;
+    [...document.querySelectorAll("button")].find((b) => /Русский|Далее|Начать работу/.test(b.innerText))?.click(); return false`);
+  if (done) break;
+  await sleep(700);
+}
 if (!(await js(`return !!document.querySelector(".m3-app")`))) fail("мастер первого запуска не завершился");
 await closeSystemDialogs();
 shot("2-app");
