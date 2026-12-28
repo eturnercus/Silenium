@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../store/appStore";
 import { api } from "../api/tauri";
@@ -10,7 +11,10 @@ const NAV: IconName[] = ["chats", "agents", "skills", "models", "memory", "netwo
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const { t, i18n: i18nInst } = useTranslation();
-  const { activeView, setActiveView, settings, setSettings } = useAppStore();
+  const { activeView, setActiveView, settings, setSettings, activeChatId } = useAppStore();
+  // На узком экране список чатов открывается поверх переписки.
+  const [listOpen, setListOpen] = useState(false);
+  useEffect(() => setListOpen(false), [activeChatId, activeView]);
 
   const switchLang = async (lang: "ru" | "en") => {
     i18n.changeLanguage(lang);
@@ -41,10 +45,19 @@ export function Layout({ children }: { children: React.ReactNode }) {
         ))}
       </nav>
 
-      {showChatPanel && <ChatSidebar />}
+      {showChatPanel && (
+        <div className={`chat-list-pane${listOpen ? " open" : ""}`} onClick={(e) => e.target === e.currentTarget && setListOpen(false)}>
+          <ChatSidebar />
+        </div>
+      )}
 
       <div className="m3-main">
         <header className="m3-topbar">
+          {showChatPanel && (
+            <button type="button" className="icon-btn chat-list-toggle" aria-label={t("chat.openList")} aria-expanded={listOpen} onClick={() => setListOpen((v) => !v)}>
+              <Icon name="menu" />
+            </button>
+          )}
           <div className="m3-topbar-title-block">
             <h1>{t(`nav.${activeView}`)}</h1>
             <p className="m3-topbar-sub">{t(`nav.subtitle.${activeView}`)}</p>

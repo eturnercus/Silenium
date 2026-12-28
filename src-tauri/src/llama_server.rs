@@ -63,7 +63,7 @@ fn launch_args(cfg: &LlamaCliConfig) -> Vec<String> {
         ("-ngl", cfg.gpu_layers.to_string()),
         ("-np", "1".into()),
         // Сколько памяти можно отдать под прежние запросы: агенты чередуют свои инструкции.
-        ("--cache-ram", "512".into()),
+        ("--cache-ram", if cfg!(target_os = "android") { "64" } else { "512" }.into()),
     ] {
         args.extend([flag.to_string(), value]);
     }
@@ -89,7 +89,7 @@ fn start(bin: &Path, cfg: &LlamaCliConfig) -> Result<Server, String> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     crate::llama_cli::tune(&mut cmd);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     unsafe {
         use std::os::unix::process::CommandExt;
         extern "C" {

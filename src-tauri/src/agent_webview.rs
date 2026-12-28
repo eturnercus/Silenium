@@ -2,12 +2,16 @@
 
 use parking_lot::RwLock;
 use serde::Serialize;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::AppHandle;
+#[cfg(desktop)]
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+#[cfg(desktop)]
 use url::Url;
 
 use crate::network::FetchPolicy;
 use crate::settings::AppSettings;
 
+#[cfg(desktop)]
 const LABEL: &str = "silenium-agent-browser";
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -24,6 +28,9 @@ pub struct AgentWebView {
 /// Окно само загружает картинки и скрипты страницы, поэтому белый список,
 /// прокси и Tor на них не действуют. С такими настройками окно не открывается.
 pub fn live_mode_allowed(settings: &AppSettings) -> Result<(), String> {
+    if cfg!(mobile) {
+        return Err("На телефоне второго окна нет, страницы видны в предпросмотре".into());
+    }
     if settings.network.isolation_mode != "none" {
         return Err("Живое окно загружает страницы само, в обход белого списка. \
                     Выберите в настройках сети режим «Без ограничений»."
@@ -43,14 +50,29 @@ impl AgentWebView {
     pub fn set_live(&self, app: &AppHandle, settings: &AppSettings, on: bool) -> Result<(), String> {
         if on {
             live_mode_allowed(settings)?;
-        } else if let Some(w) = app.get_webview_window(LABEL) {
+        }
+        #[cfg(desktop)]
+        if let Some(w) = app.get_webview_window(LABEL).filter(|_| !on) {
             let _ = w.close();
         }
+        #[cfg(mobile)]
+        let _ = app;
         self.inner.write().live_enabled = on;
         Ok(())
     }
 
+    #[cfg(mobile)]
+    pub fn open(&self, _app: &AppHandle, settings: &AppSettings, _url: &str) -> Result<(), String> {
+        live_mode_allowed(settings)
+    }
+
+    #[cfg(mobile)]
+    pub fn show(&self, _app: &AppHandle) -> Result<(), String> {
+        Err("На телефоне второго окна нет".into())
+    }
+
     /// Открывает уже проверенный адрес.
+    #[cfg(desktop)]
     pub fn open(&self, app: &AppHandle, settings: &AppSettings, url: &str) -> Result<(), String> {
         live_mode_allowed(settings)?;
         let url: Url = url.parse().map_err(|e| format!("Некорректный адрес: {e}"))?;
@@ -72,6 +94,7 @@ impl AgentWebView {
             .map_err(|e| e.to_string())
     }
 
+    #[cfg(desktop)]
     pub fn show(&self, app: &AppHandle) -> Result<(), String> {
         let w = app
             .get_webview_window(LABEL)

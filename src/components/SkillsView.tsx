@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, Skill } from "../api/tauri";
+import { api, isAndroid, Skill } from "../api/tauri";
 import { useAppStore } from "../store/appStore";
 import { useSkills } from "../hooks/useSkills";
 import { confirmDialog } from "../utils/dialogs";
@@ -81,10 +81,12 @@ export function SkillsView() {
       <div className="page-head">
         <p className="page-intro-desc">{t("skills.intro")}</p>
         <div className="row">
+          {!isAndroid() && (<>
           <button type="button" className="m3-outlined-btn" onClick={() => void importFrom(false)}>{t("skills.importFile")}</button>
           <button type="button" className="m3-outlined-btn" onClick={() => void importFrom(true)}>
             <Icon name="folder" />{t("skills.importFolder")}
           </button>
+          </>)}
           <button type="button" className="m3-filled-btn" onClick={() => setDraft({ name: "", description: "", instructions: "" })}>
             <Icon name="plus" />{t("skills.create")}
           </button>
